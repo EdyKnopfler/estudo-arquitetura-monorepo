@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T21:00:16Z
+  at: 2026-12-13T21:36:37Z
 ---
 # Tratamento de estado no código
 
@@ -21,13 +21,14 @@ Desenho de como os serviços internos conciliam estado — a forma no código da
 
 ## Laço de decisão
 
-- função pura: (linha atual, agora) → próximo passo (ex.: `Entregar`, `Renovar`, `CriarNoGateway`, `Aguardar`)
-- laço: executa o passo, relê a linha, pergunta de novo, até um passo que encerra a chamada
+- função pura: estado da linha + agora → próximo passo (entregar, aguardar, renovar, criar no gateway); o laço executa, relê a linha e pergunta de novo
   - a resposta do externo não decide sozinha: muda a linha, e a próxima volta decide
   - "0 linhas" no UPDATE sai de graça: outra chamada mudou o estado, a próxima volta decide a partir daí — sem "relê e decide" espalhado
-- limite de voltas (ex.: 3) no lugar de flag de controle (ex.: `podeRenovar`); estourou, exceção
-- primeiro em `PagamentoService` (criar / renovar / obter URL); `SessaoCompraService.iniciarPagamento` no mesmo formato
-- caso novo = uma linha a mais na função
+  - caso novo = uma linha a mais na função, testável sem Spring nem banco
+- limite de voltas no lugar de flag de controle; estourou, exceção
+- não passam pela decisão:
+  - link recém-obtido do gateway: entregue mesmo perto de vencer — renovar, se precisar, fica pra próxima chamada
+  - tentativa trocada por outra chamada enquanto esta esperava o gateway: falha alto, sem registrar a URL da antiga
 - descartado: State pattern (classe por status) — cerimônia demais pra 3 status
 
 ## Resultado de chamada a outro serviço: tipo fechado

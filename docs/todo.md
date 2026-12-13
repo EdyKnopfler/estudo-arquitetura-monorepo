@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T21:00:17Z
+  at: 2026-12-13T21:36:29Z
 ---
 # Pendências
 
@@ -188,7 +188,9 @@ Estratégia e comandos: [testing-strategy.md](testing-strategy.md). Integrados p
 Desenho em [state-handling.md](state-handling.md) e [saga-choreography.md](saga-choreography.md#desenho--nó-da-cadeia-como-interface).
 
 - [X] transições por operação, num enum por módulo; as queries recebem origens e destino como parâmetro
-- [ ] laço com função de decisão em `PagamentoService`; `SessaoCompraService.iniciarPagamento` no mesmo formato
+- [ ] laço com função de decisão
+  - [X] `PagamentoService`
+  - [ ] `SessaoCompraService.iniciarPagamento` no mesmo formato
 - [ ] tipo fechado por operação nos clientes HTTP (externos e internos); classificação definitivo × ambíguo em `web-base`
 - [ ] webhook: status traduzido pra enum local, com `DESCONHECIDO`
 - [ ] "0 linhas" em `pagamentoEfetuado`/`pagamentoRecusado`/`marcarStatusCancelamento`: relê e decide; endpoints de serviço respondem o desfecho, `SessaoCompraClient` decide por ele

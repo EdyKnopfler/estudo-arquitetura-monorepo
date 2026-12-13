@@ -3,6 +3,7 @@ package com.derso.arquitetura.pagamentointerno;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -17,7 +18,8 @@ import com.derso.arquitetura.pagamentointerno.entity.StatusPagamento;
 import com.derso.arquitetura.webbase.config.BusinessException;
 import com.derso.arquitetura.webbase.http.TimeoutHttp;
 
-// Desenho (intenção antes do gateway, chave por tentativa): docs/purchase-flow-design.md#criação-do-pagamento
+// Desenho (intenção antes do gateway, chave por tentativa): docs/purchase-flow-design.md#criação-do-pagamento.
+// Forma do laço de decisão: docs/state-handling.md#laço-de-decisão
 @Service
 public class PagamentoService {
 
@@ -36,6 +38,11 @@ public class PagamentoService {
     // O máximo que uma chamada ao gateway dura (PagamentoExternoService usa TimeoutHttp.padrao):
     // depois disso, a chamada em voo é dada como morta (ex.: processo caiu)
     private static final Duration JANELA_TENTATIVA = TimeoutHttp.CONEXAO.plus(TimeoutHttp.LEITURA);
+
+    // Caminho mais longo sem concorrência: renovar, criar (expirada no gateway), criar de novo
+    private static final int MAX_PASSOS = 5;
+
+    enum Passo { ENTREGAR, AGUARDAR, RENOVAR, CRIAR_NO_GATEWAY }
 
     private final TransactionTemplate transactionTemplate;
     private final PagamentoRepository repositorio;
@@ -59,19 +66,40 @@ public class PagamentoService {
             return repositorio.findByIdSessaoCompra(idSessaoCompra).orElseThrow();
         });
 
-        if (pagamento.getStatus() == StatusPagamento.AGUARDANDO_PAGAMENTO) {
-            if (Instant.now().plus(MARGEM_RENOVACAO).isBefore(pagamento.getVencimento())) {
-                return PagamentoDTO.de(pagamento);
+        // Cada passo muda a linha (ou não, se outra chamada mudou antes); a volta seguinte relê e decide de novo
+        for (int i = 0; i < MAX_PASSOS; i++) {
+            Passo passo = decidir(pagamento.getStatus(), pagamento.getVencimento(), pagamento.getTentativaEm(), Instant.now());
+            Optional<PagamentoDTO> resposta = switch (passo) {
+                case ENTREGAR -> Optional.of(PagamentoDTO.de(pagamento));
+                case AGUARDAR -> Optional.of(new PagamentoDTO(pagamento.getId(), StatusPagamento.CRIANDO, null, null));
+                case RENOVAR -> renovar(pagamento);
+                case CRIAR_NO_GATEWAY -> criarNoGateway(pagamento);
+            };
+            if (resposta.isPresent()) {
+                return resposta.get();
             }
-            return renovar(pagamento);
+            pagamento = repositorio.findById(pagamento.getId()).orElseThrow();
         }
 
-        return obterUrl(pagamento, true);
+        throw new IllegalStateException("Pagamento " + pagamento.getId() + " não convergiu em " + MAX_PASSOS + " passos");
+    }
+
+    // Próximo passo pelo estado da linha — único lugar que olha o status
+    static Passo decidir(StatusPagamento status, Instant vencimento, Instant tentativaEm, Instant agora) {
+        return switch (status) {
+            case AGUARDANDO_PAGAMENTO -> agora.plus(MARGEM_RENOVACAO).isBefore(vencimento) ? Passo.ENTREGAR : Passo.RENOVAR;
+            // Outra chamada em voo dentro da janela: quem pede decide se espera e repete
+            case CRIANDO -> tentativaEm != null && !tentativaEm.isBefore(agora.minus(JANELA_TENTATIVA))
+                ? Passo.AGUARDAR
+                : Passo.CRIAR_NO_GATEWAY;
+            // Gravado pelo webhook: a sessão fecha por ele
+            case PAGO -> Passo.AGUARDAR;
+        };
     }
 
     // URL só é substituída depois de cancelada ou vencida no gateway.
     // Falha ambígua no cancelar propaga sem mexer na linha: a próxima chamada cancela de novo.
-    private PagamentoDTO renovar(Pagamento pagamento) {
+    private Optional<PagamentoDTO> renovar(Pagamento pagamento) {
         CriarTransacaoResponse cancelamento;
         try {
             cancelamento = servicoExterno.cancelar(pagamento.getIdExterno());
@@ -82,7 +110,7 @@ public class PagamentoService {
             if (!STATUS_PAGO_NO_GATEWAY.equals(situacao.status())) {
                 throw new IllegalStateException("Cancelamento recusado sem pagamento para " + pagamento.getId() + ": " + situacao.status());
             }
-            return new PagamentoDTO(pagamento.getId(), StatusPagamento.PAGO, null, null);
+            return Optional.of(new PagamentoDTO(pagamento.getId(), StatusPagamento.PAGO, null, null));
         }
 
         // Só o caminho feliz; outro desfecho falha alto até ganhar tratamento — docs/state-driven-endpoints.md
@@ -90,29 +118,21 @@ public class PagamentoService {
             throw new IllegalStateException("Desfecho do cancelamento não tratado para " + pagamento.getId() + ": " + cancelamento.status());
         }
 
+        // Sem linha afetada, uma chamada concorrente já renovou: a próxima volta segue do estado que ela deixou
         transactionTemplate.execute(status ->
             repositorio.renovarTentativa(pagamento.getId(), pagamento.getIdExterno(), UUID.randomUUID())
         );
-        // Sem linha afetada, uma chamada concorrente já renovou: segue do estado que ela deixou
-        Pagamento atual = repositorio.findById(pagamento.getId()).orElseThrow();
-        if (atual.getStatus() == StatusPagamento.AGUARDANDO_PAGAMENTO) {
-            return PagamentoDTO.de(atual);
-        }
-        return obterUrl(atual, false);
+        return Optional.empty();
     }
 
-    private PagamentoDTO obterUrl(Pagamento pagamento, boolean podeRenovar) {
+    private Optional<PagamentoDTO> criarNoGateway(Pagamento pagamento) {
         Instant agora = Instant.now();
         int ocupada = transactionTemplate.execute(status -> repositorio.ocuparTentativa(
             pagamento.getId(), pagamento.getChaveIdempotencia(), agora, agora.minus(JANELA_TENTATIVA)
         ));
         if (ocupada == 0) {
-            // Outra chamada em voo, ou ela já concluiu: quem pede decide se espera e repete
-            Pagamento atual = repositorio.findById(pagamento.getId()).orElseThrow();
-            if (atual.getStatus() == StatusPagamento.AGUARDANDO_PAGAMENTO) {
-                return PagamentoDTO.de(atual);
-            }
-            return new PagamentoDTO(pagamento.getId(), StatusPagamento.CRIANDO, null, null);
+            // Outra chamada ocupou, concluiu ou trocou de tentativa antes: a próxima volta decide
+            return Optional.empty();
         }
 
         // NUNCA chamamos o serviço externo dentro de uma transação — convenção de ReservasService.
@@ -121,9 +141,7 @@ public class PagamentoService {
         try {
             resposta = servicoExterno.criar(METODO_PLACEHOLDER, VALOR_PLACEHOLDER, pagamento.getChaveIdempotencia());
         } catch (HttpClientErrorException e) {
-            transactionTemplate.execute(status ->
-                repositorio.trocarChave(pagamento.getId(), pagamento.getChaveIdempotencia(), UUID.randomUUID())
-            );
+            trocarChave(pagamento);
             throw new BusinessException("Gateway rejeitou a criação do pagamento");
         } catch (RuntimeException e) {
             liberarTentativa(pagamento);
@@ -132,18 +150,9 @@ public class PagamentoService {
 
         if (STATUS_EXPIRADO_NO_GATEWAY.equals(resposta.status())) {
             // Venceu lá antes da URL chegar aqui (ex.: falha ambígua retentada tarde) — expirada no
-            // gateway não encerra o pagamento da sessão: abre tentativa nova.
-            if (!podeRenovar) {
-                throw new IllegalStateException("Gateway devolveu transação expirada para chave nova: " + pagamento.getId());
-            }
-            transactionTemplate.execute(status ->
-                repositorio.trocarChave(pagamento.getId(), pagamento.getChaveIdempotencia(), UUID.randomUUID())
-            );
-            Pagamento atual = repositorio.findById(pagamento.getId()).orElseThrow();
-            if (atual.getStatus() == StatusPagamento.AGUARDANDO_PAGAMENTO) {
-                return PagamentoDTO.de(atual);
-            }
-            return obterUrl(atual, false);
+            // gateway não encerra o pagamento da sessão: a próxima volta abre tentativa nova.
+            trocarChave(pagamento);
+            return Optional.empty();
         }
 
         if (resposta.urlPagamento() == null || resposta.vencimento() == null) {
@@ -162,11 +171,18 @@ public class PagamentoService {
             if (atual.getStatus() != StatusPagamento.AGUARDANDO_PAGAMENTO) {
                 throw new IllegalStateException("Tentativa de pagamento trocada durante a criação: " + pagamento.getId());
             }
-            return PagamentoDTO.de(atual);
+            return Optional.of(PagamentoDTO.de(atual));
         }
 
-        return new PagamentoDTO(
+        // Link recém-obtido vai direto, sem passar pela decisão: renovar, se precisar, fica pra próxima chamada
+        return Optional.of(new PagamentoDTO(
             pagamento.getId(), StatusPagamento.AGUARDANDO_PAGAMENTO, resposta.urlPagamento(), resposta.vencimento()
+        ));
+    }
+
+    private void trocarChave(Pagamento pagamento) {
+        transactionTemplate.execute(status ->
+            repositorio.trocarChave(pagamento.getId(), pagamento.getChaveIdempotencia(), UUID.randomUUID())
         );
     }
 
