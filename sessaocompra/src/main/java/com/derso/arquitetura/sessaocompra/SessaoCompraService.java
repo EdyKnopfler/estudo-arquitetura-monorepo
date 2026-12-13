@@ -4,6 +4,7 @@ import static com.derso.arquitetura.sessaocompra.entity.TransicaoSessaoCompra.*;
 
 import java.time.Instant;
 import java.util.UUID;
+import java.util.function.Function;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,11 +13,14 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.derso.arquitetura.sessaocompra.app.dto.AvisoPagamentoResponse;
+import com.derso.arquitetura.sessaocompra.app.dto.AvisoPagamentoResponse.Desfecho;
 import com.derso.arquitetura.sessaocompra.app.dto.EtapaCompra;
 import com.derso.arquitetura.sessaocompra.app.dto.IniciarPagamentoResponse;
 import com.derso.arquitetura.sessaocompra.dto.CancelamentoDTO;
 import com.derso.arquitetura.sessaocompra.entity.SessaoCompra;
 import com.derso.arquitetura.sessaocompra.entity.SessaoCompraStatus;
+import com.derso.arquitetura.sessaocompra.entity.TransicaoSessaoCompra;
 import com.derso.arquitetura.sessaocompra.pagamentointerno.PagamentoInternoClient;
 import com.derso.arquitetura.sessaocompra.pagamentointerno.PagamentoInternoClient.SituacaoPagamento;
 import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoClient;
@@ -211,10 +215,17 @@ public class SessaoCompraService {
             if (sessao.idReservaVooVolta() != null) {
                 cancelarPreReserva(reservasInternoVooClient, sessao.idReservaVooVolta());
             }
-            repositorio.transicionar(sessao.id(), CONCLUIR_CANCELAMENTO);
+            concluirCancelamento(sessao.id(), CONCLUIR_CANCELAMENTO);
         } catch (Exception e) {
             log.warn("Falha ao desfazer pré-reservas da sessão expirada {}", sessao.id(), e);
-            repositorio.transicionar(sessao.id(), FALHAR_CANCELAMENTO);
+            concluirCancelamento(sessao.id(), FALHAR_CANCELAMENTO);
+        }
+    }
+
+    // Só o job mexe em CANCELANDO: 0 linhas é sempre imprevisto — docs/state-handling.md#transição-que-não-pega
+    private void concluirCancelamento(UUID id, TransicaoSessaoCompra transicao) {
+        if (repositorio.transicionar(id, transicao) == 0) {
+            log.error("{} na sessão {} não pegou: sessão fora de CANCELANDO", transicao, id);
         }
     }
 
@@ -226,15 +237,55 @@ public class SessaoCompraService {
         }
     }
 
-    // TODO sessão já fora de EFETUANDO_PAGAMENTO/PAGAMENTO_RECUSADO (confirmação tardia): estornar — docs/todo.md
+    // TODO SESSAO_ENCERRADA é confirmação tardia: estornar — docs/todo.md
     @Transactional
-    public void pagamentoEfetuado(UUID id) {
-        repositorio.transicionar(id, EFETUAR_PAGAMENTO);
+    public AvisoPagamentoResponse pagamentoEfetuado(UUID id) {
+        return avisarPagamento(id, EFETUAR_PAGAMENTO, Desfecho.EFETUADO, SessaoCompraService::desfechoSemTransicaoDoEfetuado);
     }
 
     @Transactional
-    public void pagamentoRecusado(UUID id) {
-        repositorio.transicionar(id, RECUSAR_PAGAMENTO);
+    public AvisoPagamentoResponse pagamentoRecusado(UUID id) {
+        return avisarPagamento(id, RECUSAR_PAGAMENTO, Desfecho.RECUSADO, SessaoCompraService::desfechoSemTransicaoDoRecusado);
+    }
+
+    // "0 linhas": relê e responde o desfecho pelo status encontrado — docs/state-handling.md#transição-que-não-pega
+    private AvisoPagamentoResponse avisarPagamento(
+        UUID id, TransicaoSessaoCompra transicao, Desfecho aplicado, Function<SessaoCompraStatus, Desfecho> semTransicao
+    ) {
+        if (repositorio.transicionar(id, transicao) == 1) {
+            return new AvisoPagamentoResponse(aplicado, transicao.destino());
+        }
+        SessaoCompraStatus status = repositorio.findById(id)
+            .orElseThrow(() -> new EntityNotFoundException("Sessão de compra não encontrada: " + id))
+            .getStatus();
+        Desfecho desfecho = semTransicao.apply(status);
+        if (desfecho == Desfecho.SESSAO_ENCERRADA) {
+            log.warn("{} na sessão {}: sessão em {}, responde {}", transicao, id, status, desfecho);
+        } else {
+            log.info("{} na sessão {}: sessão em {}, responde {}", transicao, id, status, desfecho);
+        }
+        return new AvisoPagamentoResponse(desfecho, status);
+    }
+
+    // Imprevisto falha alto até ganhar tratamento — docs/state-driven-endpoints.md
+    static Desfecho desfechoSemTransicaoDoEfetuado(SessaoCompraStatus status) {
+        return switch (status) {
+            case PAGAMENTO_EFETUADO, VIAGEM_RESERVADA -> Desfecho.JA_EFETUADO;
+            case CANCELANDO, CANCELADA, FALHA_CANCELAMENTO, ERRO -> Desfecho.SESSAO_ENCERRADA;
+            case INICIADA, CRIANDO_PAGAMENTO, EFETUANDO_PAGAMENTO, PAGAMENTO_RECUSADO ->
+                throw new IllegalStateException("Pagamento efetuado não tratado com a sessão em " + status);
+        };
+    }
+
+    // Pago ganha da recusa (reconciliação a favor da venda): responde o estado, sem mexer
+    static Desfecho desfechoSemTransicaoDoRecusado(SessaoCompraStatus status) {
+        return switch (status) {
+            case PAGAMENTO_RECUSADO -> Desfecho.JA_RECUSADO;
+            case PAGAMENTO_EFETUADO, VIAGEM_RESERVADA -> Desfecho.JA_EFETUADO;
+            case CANCELANDO, CANCELADA, FALHA_CANCELAMENTO, ERRO -> Desfecho.SESSAO_ENCERRADA;
+            case INICIADA, CRIANDO_PAGAMENTO, EFETUANDO_PAGAMENTO ->
+                throw new IllegalStateException("Pagamento recusado não tratado com a sessão em " + status);
+        };
     }
 
     // Pontas da SAGA (papel sagas). false = sessão fora do estado esperado, caso ainda não tratado

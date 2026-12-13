@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -22,6 +23,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,12 +37,15 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.web.client.ResourceAccessException;
 
 import com.derso.arquitetura.pagamentointerno.PagamentoExternoService;
 import com.derso.arquitetura.pagamentointerno.PagamentoRepository;
 import com.derso.arquitetura.pagamentointerno.WebhookService;
 import com.derso.arquitetura.pagamentointerno.pendencias.PendenciasTask;
 import com.derso.arquitetura.pagamentointerno.sessaocompra.SessaoCompraClient;
+import com.derso.arquitetura.pagamentointerno.sessaocompra.SessaoCompraClient.AvisoEfetuado;
+import com.derso.arquitetura.pagamentointerno.sessaocompra.SessaoCompraClient.AvisoRecusado;
 import com.derso.arquitetura.sagas.Messaging;
 import com.derso.arquitetura.sagas.RabbitMQTestcontainersConfig;
 import com.derso.arquitetura.webbase.teste.CredenciaisDev;
@@ -81,6 +86,12 @@ class PagamentoWebhookTest {
 
     @MockitoBean
     private Messaging sagas;
+
+    @BeforeEach
+    void sessaoRegistraOsAvisos() {
+        when(sessaoCompra.pagamentoEfetuado(any())).thenReturn(new AvisoEfetuado.Registrado());
+        when(sessaoCompra.pagamentoRecusado(any())).thenReturn(new AvisoRecusado.Registrado());
+    }
 
     @AfterEach
     void apagaPagamentosCriados() {
@@ -127,7 +138,9 @@ class PagamentoWebhookTest {
     @Test
     void falhaNaSessaoNaoImpedeAFilaEOJobRetomaSoASessao() throws Exception {
         Map<String, Object> pagamento = pagamentoAguardando();
-        doThrow(new RuntimeException("sessaocompra fora")).doNothing().when(sessaoCompra).pagamentoEfetuado(any());
+        when(sessaoCompra.pagamentoEfetuado(any()))
+            .thenReturn(new AvisoEfetuado.Ambiguo(new ResourceAccessException("sessaocompra fora")))
+            .thenReturn(new AvisoEfetuado.Registrado());
 
         webhook(pagamento, "PAGO").andExpect(status().isOk());
 
@@ -159,6 +172,29 @@ class PagamentoWebhookTest {
         verify(sessaoCompra, times(1)).pagamentoEfetuado(any());
         verify(sagas, times(2)).publicar(anyString(), any());
         assertEquals(false, linha(pagamento).get("fila_pendente"));
+    }
+
+    // Confirmação tardia: sem estorno ainda, conclui pra o job não retentar pra sempre
+    @Test
+    void sessaoEncerradaConcluiAIntencaoDaSessao() throws Exception {
+        Map<String, Object> pagamento = pagamentoAguardando();
+        when(sessaoCompra.pagamentoEfetuado(any())).thenReturn(new AvisoEfetuado.SessaoEncerrada("CANCELADA"));
+
+        webhook(pagamento, "PAGO").andExpect(status().isOk());
+
+        Map<String, Object> linha = linha(pagamento);
+        assertEquals(false, linha.get("sessao_pendente"));
+        assertEquals(false, linha.get("fila_pendente"));
+    }
+
+    @Test
+    void desfechoNaoTratadoDaSessaoDeixaPendente() throws Exception {
+        Map<String, Object> pagamento = pagamentoAguardando();
+        when(sessaoCompra.pagamentoEfetuado(any())).thenThrow(new IllegalStateException("Desfecho não tratado"));
+
+        webhook(pagamento, "PAGO").andExpect(status().isOk());
+
+        assertEquals(true, linha(pagamento).get("sessao_pendente"));
     }
 
     // Ocupada por outro (ex.: o webhook em andamento): o job só assume depois da janela, quando quem ocupou caiu
@@ -194,6 +230,25 @@ class PagamentoWebhookTest {
         assertEquals("AGUARDANDO_PAGAMENTO", linha.get("status"));
         assertEquals(false, linha.get("sessao_pendente"));
         assertEquals(false, linha.get("fila_pendente"));
+    }
+
+    @Test
+    void recusaNaoAplicadaNaSessaoSoLoga() throws Exception {
+        Map<String, Object> pagamento = pagamentoAguardando();
+        when(sessaoCompra.pagamentoRecusado(any())).thenReturn(new AvisoRecusado.NaoAplicado("JA_EFETUADO", "PAGAMENTO_EFETUADO"));
+
+        webhook(pagamento, "RECUSADO").andExpect(status().isOk());
+
+        assertEquals("AGUARDANDO_PAGAMENTO", linha(pagamento).get("status"));
+    }
+
+    @Test
+    void recusaComSessaoForaDoArFalhaOWebhook() throws Exception {
+        Map<String, Object> pagamento = pagamentoAguardando();
+        when(sessaoCompra.pagamentoRecusado(any()))
+            .thenReturn(new AvisoRecusado.Ambiguo(new ResourceAccessException("sessaocompra fora")));
+
+        webhook(pagamento, "RECUSADO").andExpect(status().is5xxServerError());
     }
 
     // usuário tentou de novo na mesma URL e pagou

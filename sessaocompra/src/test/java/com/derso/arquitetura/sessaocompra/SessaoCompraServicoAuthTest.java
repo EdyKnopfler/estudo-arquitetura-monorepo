@@ -22,7 +22,7 @@ import com.derso.arquitetura.webbase.teste.CredenciaisDev;
 import com.derso.arquitetura.webbase.teste.PostgresTestcontainersConfig;
 
 // Uma identidade por rota: /servico/** só com client-id/secret, o resto só com JWT (customFilters).
-// Só a autenticação — o efeito de pagamento-efetuado (id inventado, update condicional sem linha) não importa aqui.
+// Só a autenticação — id inventado: passar da autenticação chega no serviço, que responde 404.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles({ "web", "test" })
@@ -50,7 +50,7 @@ class SessaoCompraServicoAuthTest {
         mockMvc.perform(put(rotaDeServico())
                 .header("X-Client-Id", CLIENT_ID)
                 .header("X-Client-Secret", CLIENT_SECRET))
-            .andExpect(status().isOk());
+            .andExpect(status().isNotFound());
     }
 
     @Test

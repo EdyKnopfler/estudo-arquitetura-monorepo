@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T22:33:12Z
+  at: 2026-12-13T23:19:22Z
 ---
 # Tratamento de estado no código
 
@@ -56,10 +56,12 @@ Desenho de como os serviços internos conciliam estado — a forma no código da
 Endpoint chamado por outro serviço responde o desfecho no corpo, e o cliente decide:
 
 - ex.: `pagamento-efetuado` → `JA_EFETUADO`, ou `SESSAO_ENCERRADA` + status
+- recusa com a sessão já paga: `JA_EFETUADO`, sem mexer — o pago ganha ([reconciliação](reconciliation.md))
+- sessão inexistente: 404 — antes era 200 sem efeito, escondendo aviso perdido
 - em `pagamento-interno`, intenção de avisar a sessão:
   - já efetuado: conclui
   - sessão encerrada: log de erro e conclui — provisório até o estorno da confirmação tardia ([todo](todo.md))
-  - ambíguo: fica pendente, o job retenta
+  - ambíguo ou desfecho imprevisto: fica pendente, o job retenta
 - por quê: 5xx genérico não separa "estado não permite" de falha passageira — o job de pendências retentaria pra sempre
 
 Conclusão do cancelamento (job de timeout): só o job mexe em `CANCELANDO` — 0 linhas é sempre imprevisto (log de erro).

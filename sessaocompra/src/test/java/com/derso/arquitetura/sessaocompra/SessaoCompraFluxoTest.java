@@ -252,7 +252,54 @@ class SessaoCompraFluxoTest {
         UUID sessao = criarSessaoCompleta(cliente);
         putComoCliente(sessao, "/iniciando-pagamento", cliente).andExpect(status().isOk());
 
-        putComoServico(sessao, "/pagamento-efetuado").andExpect(status().isOk());
+        putComoServico(sessao, "/pagamento-efetuado")
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.desfecho").value("EFETUADO"));
+
+        assertEquals("PAGAMENTO_EFETUADO", linha(sessao).get("status"));
+    }
+
+    @Test
+    void pagamentoEfetuadoRepetidoRespondeJaEfetuado() throws Exception {
+        UUID sessao = sessaoPaga(UUID.randomUUID());
+
+        putComoServico(sessao, "/pagamento-efetuado")
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.desfecho").value("JA_EFETUADO"))
+            .andExpect(jsonPath("$.status").value("PAGAMENTO_EFETUADO"));
+    }
+
+    @Test
+    void pagamentoEfetuadoComSessaoCanceladaRespondeEncerradaSemMexer() throws Exception {
+        UUID cliente = UUID.randomUUID();
+        UUID sessao = criarSessaoCompleta(cliente);
+        putComoCliente(sessao, "/iniciando-pagamento", cliente).andExpect(status().isOk());
+        jdbc.update("update sessao_compra set status = 'CANCELADA' where id = ?", sessao);
+
+        putComoServico(sessao, "/pagamento-efetuado")
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.desfecho").value("SESSAO_ENCERRADA"))
+            .andExpect(jsonPath("$.status").value("CANCELADA"));
+
+        assertEquals("CANCELADA", linha(sessao).get("status"));
+    }
+
+    @Test
+    void pagamentoEfetuadoEmEstadoNaoTratadoFalhaAlto() throws Exception {
+        UUID sessao = criarSessaoCompleta(UUID.randomUUID());
+
+        putComoServico(sessao, "/pagamento-efetuado").andExpect(status().is5xxServerError());
+
+        assertEquals("INICIADA", linha(sessao).get("status"));
+    }
+
+    @Test
+    void recusaDepoisDoPagoRespondeJaEfetuadoSemMexer() throws Exception {
+        UUID sessao = sessaoPaga(UUID.randomUUID());
+
+        putComoServico(sessao, "/pagamento-recusado")
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.desfecho").value("JA_EFETUADO"));
 
         assertEquals("PAGAMENTO_EFETUADO", linha(sessao).get("status"));
     }

@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.derso.arquitetura.sessaocompra.SessaoCompraService;
+import com.derso.arquitetura.sessaocompra.app.dto.AvisoPagamentoResponse;
 
 import lombok.RequiredArgsConstructor;
 
@@ -23,13 +24,13 @@ public class SessaoCompraServicoController {
     private final SessaoCompraService service;
 
     @PutMapping("/{id}/pagamento-efetuado")
-    public void pagamentoEfetuado(@PathVariable("id") UUID id) {
-        service.pagamentoEfetuado(id);
+    public AvisoPagamentoResponse pagamentoEfetuado(@PathVariable("id") UUID id) {
+        return service.pagamentoEfetuado(id);
     }
 
     @PutMapping("/{id}/pagamento-recusado")
-    public void pagamentoRecusado(@PathVariable("id") UUID id) {
-        service.pagamentoRecusado(id);
+    public AvisoPagamentoResponse pagamentoRecusado(@PathVariable("id") UUID id) {
+        return service.pagamentoRecusado(id);
     }
 
 }

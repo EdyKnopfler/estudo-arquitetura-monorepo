@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T23:05:58Z
+  at: 2026-12-13T23:19:14Z
 ---
 # Pendências
 
@@ -81,7 +81,9 @@ Como `sessaocompra` se conecta com os módulos abaixo (pré-reserva, pagamento, 
       * [X] aceita vindo de `PAGAMENTO_RECUSADO` (pago direto no gateway)
     * [X] sucesso: publica `EXECUTE` na fila `pagamento` com os ids internos ([desenho do payload](purchase-flow-design.md#payload-da-mensagem-da-saga))
     * [X] recusa: sessão vai pra `PAGAMENTO_RECUSADO` via HTTP, sem SAGA ([desenho](purchase-flow-design.md#saga-estendida--sessaocompra-como-bookend-do-anel))
-    * [ ] confirmação tardia (sessão já fora de `EFETUANDO_PAGAMENTO`/`PAGAMENTO_RECUSADO`): estornar — hoje o `PUT` não faz nada (TODO em `SessaoCompraService.pagamentoEfetuado`); no refactor, a sessão responde o desfecho e `pagamento-interno` loga e conclui a intenção até o estorno existir ([desenho](state-handling.md#transição-que-não-pega))
+    * [ ] confirmação tardia (sessão encerrada): estornar — hoje a sessão responde `SESSAO_ENCERRADA` e `pagamento-interno` loga erro e conclui a intenção, sem estorno ([desenho](state-handling.md#transição-que-não-pega))
+    * [ ] pago com a sessão ainda em `CRIANDO_PAGAMENTO` (pagou entre a resposta do interno e a confirmação da criação na sessão): hoje falha alto e a intenção fica pendente, o job retenta pra sempre
+    * [ ] pago com a sessão em `INICIADA` (revertida pela compensação depois de um aviso cuja resposta se perdeu): idem
   * [ ] **sagas:** eventos de confirmação e cancelamento
     * [X] recebe do anterior e passa para o próximo (filas de "entrada" e saída)
     * [X] compensação: estorna e repassa `DESFACA` até `sessaocompra` (`filaanterior: sessaocompra`, ver [saga-choreography.md](saga-choreography.md#cadeia))
@@ -195,9 +197,8 @@ Desenho em [state-handling.md](state-handling.md) e [saga-choreography.md](saga-
   - [X] `PagamentoService`
   - [X] `SessaoCompraService.iniciarPagamento` no mesmo formato
 - [X] tipo fechado por operação nos clientes HTTP (externos e internos); classificação definitivo × ambíguo em `web-base`
-  - `SessaoCompraClient` (em `pagamento-interno`) fica pro item do "0 linhas", junto com o desfecho no corpo
 - [X] webhook: status traduzido pra enum local, com `DESCONHECIDO`
-- [ ] "0 linhas" em `pagamentoEfetuado`/`pagamentoRecusado`/`marcarStatusCancelamento`: relê e decide; endpoints de serviço respondem o desfecho, `SessaoCompraClient` decide por ele
+- [X] "0 linhas" em `pagamentoEfetuado`/`pagamentoRecusado`/`marcarStatusCancelamento`: relê e decide; endpoints de serviço respondem o desfecho, `SessaoCompraClient` decide por ele
 - [ ] handlers da SAGA: interface `executar`/`desfazer`, `MensagemSaga`, registrador genérico, SLF4J com rastreio no MDC
 - [ ] `definirHotel`/`VooIda`/`VooVolta` → método único por `ItemViagem`, mesma API; as 3 queries ficam (JPQL não parametriza coluna)
 - [ ] transações, neste refactor: `@Transactional` no service; método que chama a rede usa `TransactionTemplate` só nos trechos de banco; ponto de entrada que chama o repositório direto (ex.: `TimeoutTask`, handlers da SAGA) leva `@Transactional` na query

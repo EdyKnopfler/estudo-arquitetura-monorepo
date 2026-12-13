@@ -7,6 +7,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import com.derso.arquitetura.sessaocompra.SessaoCompraService.PassoPagamento;
+import com.derso.arquitetura.sessaocompra.app.dto.AvisoPagamentoResponse.Desfecho;
 import com.derso.arquitetura.sessaocompra.entity.SessaoCompraStatus;
 
 // Função de decisão do início do pagamento, sem Spring nem banco — docs/state-handling.md#laço-de-decisão
@@ -42,6 +43,25 @@ class SessaoCompraServiceDecisaoTest {
     @EnumSource(names = { "ERRO", "CANCELANDO", "CANCELADA", "FALHA_CANCELAMENTO" })
     void canceladaOuComErroEstaEncerrada(SessaoCompraStatus status) {
         assertEquals(PassoPagamento.ENCERRADA, SessaoCompraService.decidirPagamento(status, true));
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = { "CANCELANDO", "CANCELADA", "FALHA_CANCELAMENTO", "ERRO" })
+    void avisoDePagamentoComSessaoEncerradaRespondeEncerrada(SessaoCompraStatus status) {
+        assertEquals(Desfecho.SESSAO_ENCERRADA, SessaoCompraService.desfechoSemTransicaoDoEfetuado(status));
+        assertEquals(Desfecho.SESSAO_ENCERRADA, SessaoCompraService.desfechoSemTransicaoDoRecusado(status));
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = { "PAGAMENTO_EFETUADO", "VIAGEM_RESERVADA" })
+    void avisoDePagamentoComSessaoPagaRespondeJaEfetuado(SessaoCompraStatus status) {
+        assertEquals(Desfecho.JA_EFETUADO, SessaoCompraService.desfechoSemTransicaoDoEfetuado(status));
+        assertEquals(Desfecho.JA_EFETUADO, SessaoCompraService.desfechoSemTransicaoDoRecusado(status));
+    }
+
+    @Test
+    void recusaRepetidaRespondeJaRecusado() {
+        assertEquals(Desfecho.JA_RECUSADO, SessaoCompraService.desfechoSemTransicaoDoRecusado(SessaoCompraStatus.PAGAMENTO_RECUSADO));
     }
 
 }

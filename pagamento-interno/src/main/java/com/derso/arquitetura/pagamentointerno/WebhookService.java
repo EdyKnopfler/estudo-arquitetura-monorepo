@@ -19,6 +19,8 @@ import com.derso.arquitetura.pagamentointerno.dto.WebhookRequest;
 import com.derso.arquitetura.pagamentointerno.entity.Pagamento;
 import com.derso.arquitetura.pagamentointerno.entity.StatusPagamento;
 import com.derso.arquitetura.pagamentointerno.sessaocompra.SessaoCompraClient;
+import com.derso.arquitetura.pagamentointerno.sessaocompra.SessaoCompraClient.AvisoEfetuado;
+import com.derso.arquitetura.pagamentointerno.sessaocompra.SessaoCompraClient.AvisoRecusado;
 import com.derso.arquitetura.sagas.Messaging;
 
 // Desenho (intenções gravadas antes de qualquer chamada de rede): docs/purchase-flow-design.md#dual-write-no-webhook
@@ -83,7 +85,12 @@ public class WebhookService {
             log.info("Webhook recusado para {} em {}, ignorado", pagamento.getId(), pagamento.getStatus());
             return;
         }
-        sessaoCompra.pagamentoRecusado(pagamento.getIdSessaoCompra());
+        switch (sessaoCompra.pagamentoRecusado(pagamento.getIdSessaoCompra())) {
+            case AvisoRecusado.Registrado r -> { }
+            case AvisoRecusado.NaoAplicado n -> log.warn("Recusa do pagamento {} não aplicada na sessão {}: {} (sessão em {})",
+                pagamento.getId(), pagamento.getIdSessaoCompra(), n.desfecho(), n.status());
+            case AvisoRecusado.Ambiguo a -> throw a.causa();
+        }
     }
 
     // Chamado pelo job de pendências; executa só se ganhar a ocupação
@@ -103,8 +110,7 @@ public class WebhookService {
         try {
             if (pagamento.isSessaoPendente()) {
                 try {
-                    sessaoCompra.pagamentoEfetuado(pagamento.getIdSessaoCompra());
-                    transactionTemplate.execute(status -> repositorio.concluirIntencaoSessao(id));
+                    avisarSessao(pagamento);
                 } catch (RuntimeException e) {
                     log.warn("Falha ao avisar sessaocompra do pagamento {}, fica pendente", id, e);
                 }
@@ -119,6 +125,20 @@ public class WebhookService {
             }
         } finally {
             transactionTemplate.execute(status -> repositorio.liberarIntencoes(id));
+        }
+    }
+
+    private void avisarSessao(Pagamento pagamento) {
+        UUID id = pagamento.getId();
+        switch (sessaoCompra.pagamentoEfetuado(pagamento.getIdSessaoCompra())) {
+            case AvisoEfetuado.Registrado r -> transactionTemplate.execute(status -> repositorio.concluirIntencaoSessao(id));
+            case AvisoEfetuado.SessaoEncerrada e -> {
+                // TODO estornar a confirmação tardia; até lá conclui, senão o job retenta pra sempre — docs/todo.md
+                log.error("Pagamento {} efetuado com a sessão {} já encerrada (em {}): intenção concluída sem estorno",
+                    id, pagamento.getIdSessaoCompra(), e.status());
+                transactionTemplate.execute(status -> repositorio.concluirIntencaoSessao(id));
+            }
+            case AvisoEfetuado.Ambiguo a -> log.warn("Falha ao avisar sessaocompra do pagamento {}, fica pendente", id, a.causa());
         }
     }
 
