@@ -2,7 +2,7 @@ package com.derso.arquitetura.pagamentointerno;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -17,15 +17,16 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-import com.derso.arquitetura.pagamentointerno.dto.CriarTransacaoResponse;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Cancelamento;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Consulta;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Criacao;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Estorno;
 import com.derso.arquitetura.webbase.teste.CredenciaisDev;
 import com.derso.arquitetura.webbase.teste.ServicoEmContainer;
 
@@ -68,13 +69,12 @@ class PagamentoExternoServiceIntegrationTest {
         try (GenericContainer<?> externo = subirPagamentoExterno("SUCESSO")) {
             UUID chave = UUID.randomUUID();
 
-            CriarTransacaoResponse primeira = criar(externo, chave);
-            CriarTransacaoResponse segunda = criar(externo, chave);
+            Criacao.Criada primeira = assertInstanceOf(Criacao.Criada.class, criar(externo, chave));
+            Criacao.Criada segunda = assertInstanceOf(Criacao.Criada.class, criar(externo, chave));
 
             assertNotNull(primeira.idTransacao());
             assertNotNull(primeira.urlPagamento());
             assertNotNull(primeira.vencimento());
-            assertEquals("PENDENTE", primeira.status());
             assertEquals(primeira.idTransacao(), segunda.idTransacao());
             assertEquals(1, transacoesComChave(chave));
         }
@@ -84,14 +84,10 @@ class PagamentoExternoServiceIntegrationTest {
     void cancelarTransacaoPendenteDevolveCanceladaECancelarDeNovoDevolveOMesmo() {
         try (GenericContainer<?> externo = subirPagamentoExterno("SUCESSO")) {
             PagamentoExternoService servico = servico(externo);
-            CriarTransacaoResponse criada = servico.criar("cartao", new BigDecimal("100.00"), UUID.randomUUID());
+            Criacao.Criada criada = criada(servico);
 
-            CriarTransacaoResponse primeira = servico.cancelar(criada.idTransacao());
-            CriarTransacaoResponse segunda = servico.cancelar(criada.idTransacao());
-
-            assertEquals(criada.idTransacao(), primeira.idTransacao());
-            assertEquals("CANCELADO", primeira.status());
-            assertEquals("CANCELADO", segunda.status());
+            assertInstanceOf(Cancelamento.Encerrada.class, servico.cancelar(criada.idTransacao()));
+            assertInstanceOf(Cancelamento.Encerrada.class, servico.cancelar(criada.idTransacao()));
         }
     }
 
@@ -100,12 +96,12 @@ class PagamentoExternoServiceIntegrationTest {
     void cancelarTransacaoPagaDevolve409EConsultarDevolvePaga() {
         try (GenericContainer<?> externo = subirPagamentoExterno("SUCESSO")) {
             PagamentoExternoService servico = servico(externo);
-            CriarTransacaoResponse criada = servico.criar("cartao", new BigDecimal("100.00"), UUID.randomUUID());
+            Criacao.Criada criada = criada(servico);
             // simula o usuário na tela do gateway (sem auth: a URL é a credencial); o webhook falha só no log
             RestClient.create(urlBase(externo)).post().uri("/pagar/{id}", criada.idTransacao()).retrieve().toBodilessEntity();
 
-            assertThrows(HttpClientErrorException.Conflict.class, () -> servico.cancelar(criada.idTransacao()));
-            assertEquals("PAGO", servico.consultar(criada.idTransacao()).status());
+            assertInstanceOf(Cancelamento.NaoCancelavel.class, servico.cancelar(criada.idTransacao()));
+            assertInstanceOf(Consulta.Paga.class, servico.consultar(criada.idTransacao()));
         }
     }
 
@@ -114,12 +110,12 @@ class PagamentoExternoServiceIntegrationTest {
     void estornarTransacaoPagaDevolveEstornadaEEstornarDeNovoDevolveOMesmo() {
         try (GenericContainer<?> externo = subirPagamentoExterno("SUCESSO")) {
             PagamentoExternoService servico = servico(externo);
-            CriarTransacaoResponse criada = servico.criar("cartao", new BigDecimal("100.00"), UUID.randomUUID());
+            Criacao.Criada criada = criada(servico);
             RestClient.create(urlBase(externo)).post().uri("/pagar/{id}", criada.idTransacao()).retrieve().toBodilessEntity();
 
-            assertEquals("ESTORNADO", servico.estornar(criada.idTransacao()).status());
-            assertEquals("ESTORNADO", servico.estornar(criada.idTransacao()).status());
-            assertEquals("ESTORNADO", servico.consultar(criada.idTransacao()).status());
+            assertInstanceOf(Estorno.Estornado.class, servico.estornar(criada.idTransacao()));
+            assertInstanceOf(Estorno.Estornado.class, servico.estornar(criada.idTransacao()));
+            assertEquals("ESTORNADO", assertInstanceOf(Consulta.NaoPaga.class, servico.consultar(criada.idTransacao())).status());
         }
     }
 
@@ -128,7 +124,7 @@ class PagamentoExternoServiceIntegrationTest {
         try (GenericContainer<?> externo = subirPagamentoExterno("FALHA_ANTES_DE_GRAVAR")) {
             UUID chave = UUID.randomUUID();
 
-            assertThrows(HttpServerErrorException.class, () -> criar(externo, chave));
+            assertInstanceOf(Criacao.Ambigua.class, criar(externo, chave));
 
             assertEquals(0, transacoesComChave(chave));
         }
@@ -140,7 +136,7 @@ class PagamentoExternoServiceIntegrationTest {
         try (GenericContainer<?> externo = subirPagamentoExterno("FALHA_DEPOIS_DE_GRAVAR")) {
             UUID chave = UUID.randomUUID();
 
-            assertThrows(HttpServerErrorException.class, () -> criar(externo, chave));
+            assertInstanceOf(Criacao.Ambigua.class, criar(externo, chave));
 
             assertEquals(1, transacoesComChave(chave));
         }
@@ -165,8 +161,12 @@ class PagamentoExternoServiceIntegrationTest {
         return externo;
     }
 
-    private static CriarTransacaoResponse criar(GenericContainer<?> externo, UUID chave) {
+    private static Criacao criar(GenericContainer<?> externo, UUID chave) {
         return servico(externo).criar("cartao", new BigDecimal("100.00"), chave);
+    }
+
+    private static Criacao.Criada criada(PagamentoExternoService servico) {
+        return assertInstanceOf(Criacao.Criada.class, servico.criar("cartao", new BigDecimal("100.00"), UUID.randomUUID()));
     }
 
     private static PagamentoExternoService servico(GenericContainer<?> externo) {

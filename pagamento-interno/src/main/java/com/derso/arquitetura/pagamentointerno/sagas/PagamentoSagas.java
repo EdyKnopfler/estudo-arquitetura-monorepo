@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import com.derso.arquitetura.pagamentointerno.PagamentoExternoService;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Estorno;
 import com.derso.arquitetura.pagamentointerno.PagamentoRepository;
 import com.derso.arquitetura.pagamentointerno.entity.Pagamento;
 import com.derso.arquitetura.pagamentointerno.entity.TransicaoPagamento;
@@ -32,9 +33,6 @@ public class PagamentoSagas implements SmartLifecycle {
 
     @Value("${sagas.proximafila:#{null}}")
     public String proximaFila;
-
-    // StatusPagamento de pagamento-externo (módulo separado, sem tipos compartilhados)
-    private static final String STATUS_ESTORNADO_NO_GATEWAY = "ESTORNADO";
 
     private final Messaging sagas;
     private final PagamentoExternoService servicoExterno;
@@ -92,16 +90,18 @@ public class PagamentoSagas implements SmartLifecycle {
             return ResultadoHandler.ack(Encaminhamento.PARA_TRAS);
         }
 
-        try {
-            String situacao = servicoExterno.estornar(pagamento.getIdExterno()).status();
-            if (!STATUS_ESTORNADO_NO_GATEWAY.equals(situacao)) {
-                throw new IllegalStateException("Estorno sem ESTORNADO no gateway: " + situacao);
+        // TODO erro catastrófico (cliente cobrado sem viagem) — desfecho em aberto, docs/to-decide.md.
+        // Provisório: mensagem pra fila de erros, sem reverter a sessão.
+        switch (servicoExterno.estornar(pagamento.getIdExterno())) {
+            case Estorno.Estornado e -> { }
+            case Estorno.NaoEstornado n -> {
+                System.err.println("[pagamento] estorno recusado — rastreio=" + rastreio + " — " + n.detalhe());
+                return ResultadoHandler.nackDlq(Encaminhamento.NENHUM);
             }
-        } catch (Exception e) {
-            // TODO erro catastrófico (cliente cobrado sem viagem) — desfecho em aberto, docs/to-decide.md.
-            // Provisório: mensagem pra fila de erros, sem reverter a sessão.
-            System.err.println("[pagamento] falha ao estornar — rastreio=" + rastreio + " — " + e.getMessage());
-            return ResultadoHandler.nackDlq(Encaminhamento.NENHUM);
+            case Estorno.Ambigua a -> {
+                System.err.println("[pagamento] falha ao estornar — rastreio=" + rastreio + " — " + a.causa().getMessage());
+                return ResultadoHandler.nackDlq(Encaminhamento.NENHUM);
+            }
         }
 
         repositorio.reabrirAposEstorno(pagamento.getId(), pagamento.getIdExterno(), UUID.randomUUID());

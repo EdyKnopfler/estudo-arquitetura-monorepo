@@ -41,6 +41,6 @@ public class PagamentoInternoController {
     // Chamado por pagamento-externo
     @PostMapping("/webhook")
     public void webhook(@RequestBody @Valid WebhookRequest aviso) {
-        webhook.receber(aviso.idTransacao(), aviso.status());
+        webhook.receber(aviso);
     }
 }

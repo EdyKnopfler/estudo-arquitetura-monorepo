@@ -3,7 +3,7 @@ package com.derso.arquitetura.reservasinterno.sagas;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -15,10 +15,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
 
 import com.derso.arquitetura.reservasinterno.ReservasExternoService;
+import com.derso.arquitetura.reservasinterno.ReservasExternoService.Confirmacao;
+import com.derso.arquitetura.reservasinterno.ReservasExternoService.Desconfirmacao;
 import com.derso.arquitetura.reservasinterno.ReservasRepository;
 import com.derso.arquitetura.reservasinterno.entity.Reserva;
 import com.derso.arquitetura.reservasinterno.entity.TransicaoReserva;
@@ -42,6 +44,7 @@ class ReservasSagasTest {
     void confirmarComSucessoChamaExternoEDevolveAckParaFrente() {
         UUID idExterno = UUID.randomUUID();
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
+        when(servicoExterno.confirmar(idExterno)).thenReturn(new Confirmacao.Confirmada());
 
         ResultadoHandler resultado = reservasSagas.confirmar(reserva, "hotel", "rastreio-1");
 
@@ -56,7 +59,7 @@ class ReservasSagasTest {
         UUID idExterno = UUID.randomUUID();
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
 
-        doThrow(notFound()).when(servicoExterno).confirmar(idExterno);
+        when(servicoExterno.confirmar(idExterno)).thenReturn(new Confirmacao.NaoConfirmavel());
 
         ResultadoHandler resultado = reservasSagas.confirmar(reserva, "hotel", "rastreio-2");
 
@@ -69,9 +72,9 @@ class ReservasSagasTest {
         UUID idExterno = UUID.randomUUID();
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
 
-        doThrow(HttpServerErrorException.create(
+        when(servicoExterno.confirmar(idExterno)).thenReturn(new Confirmacao.Ambigua(HttpServerErrorException.create(
             HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", HttpHeaders.EMPTY, new byte[0], null
-        )).when(servicoExterno).confirmar(idExterno);
+        )));
 
         ResultadoHandler resultado = reservasSagas.confirmar(reserva, "hotel", "rastreio-3");
 
@@ -84,7 +87,7 @@ class ReservasSagasTest {
         UUID idExterno = UUID.randomUUID();
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
 
-        doThrow(new RuntimeException("timeout")).when(servicoExterno).confirmar(idExterno);
+        when(servicoExterno.confirmar(idExterno)).thenReturn(new Confirmacao.Ambigua(new ResourceAccessException("timeout")));
 
         ResultadoHandler resultado = reservasSagas.confirmar(reserva, "hotel", "rastreio-4");
 
@@ -96,6 +99,7 @@ class ReservasSagasTest {
     void reverterComSucessoDesconfirmaVoltaPraPreReservaEDevolveAckParaTras() {
         UUID idExterno = UUID.randomUUID();
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
+        when(servicoExterno.desconfirmar(idExterno)).thenReturn(new Desconfirmacao.Desconfirmada());
 
         ResultadoHandler resultado = reservasSagas.reverter(reserva, "hotel", "rastreio-5");
 
@@ -109,7 +113,7 @@ class ReservasSagasTest {
     void reverterJaDesconfirmadaNoExternoVoltaPraPreReservaMesmoAssim() {
         UUID idExterno = UUID.randomUUID();
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
-        doThrow(notFound()).when(servicoExterno).desconfirmar(idExterno);
+        when(servicoExterno.desconfirmar(idExterno)).thenReturn(new Desconfirmacao.JaNaoConfirmada());
 
         ResultadoHandler resultado = reservasSagas.reverter(reserva, "hotel", "rastreio-6");
 
@@ -121,7 +125,7 @@ class ReservasSagasTest {
     void reverterComFalhaAmbiguaNaoMexeNoStatusMasSegueParaTras() {
         UUID idExterno = UUID.randomUUID();
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
-        doThrow(new RuntimeException("reservas-externo indisponível")).when(servicoExterno).desconfirmar(idExterno);
+        when(servicoExterno.desconfirmar(idExterno)).thenReturn(new Desconfirmacao.Ambigua(new ResourceAccessException("reservas-externo indisponível")));
 
         ResultadoHandler resultado = reservasSagas.reverter(reserva, "hotel", "rastreio-7");
 
@@ -147,9 +151,4 @@ class ReservasSagasTest {
             () -> ReservasSagas.idReservaDaMensagem(Map.of("idReservaHotel", UUID.randomUUID().toString()), "idReservaVooIda"));
     }
 
-    private static HttpClientErrorException.NotFound notFound() {
-        return (HttpClientErrorException.NotFound) HttpClientErrorException.create(
-            HttpStatus.NOT_FOUND, "Not Found", HttpHeaders.EMPTY, new byte[0], null
-        );
-    }
 }

@@ -3,7 +3,6 @@ package com.derso.arquitetura.reservasinterno.app;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -18,7 +17,9 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -34,6 +35,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import com.derso.arquitetura.webbase.teste.CredenciaisDev;
 import com.derso.arquitetura.webbase.teste.PostgresTestcontainersConfig;
 import com.derso.arquitetura.reservasinterno.ReservasExternoService;
+import com.derso.arquitetura.reservasinterno.ReservasExternoService.Cancelamento;
+import com.derso.arquitetura.reservasinterno.ReservasExternoService.Criacao;
 import com.derso.arquitetura.reservasinterno.dto.ReservaDTO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -60,6 +63,11 @@ class ReservasInternoWebTest {
     @MockitoBean
     private ReservasExternoService externo;
 
+    @BeforeEach
+    void externoCancelaPorPadrao() {
+        when(externo.cancelar(any())).thenReturn(new Cancelamento.Cancelada());
+    }
+
     @AfterEach
     void apagaReservasCriadas() {
         reservasCriadas.forEach(id -> jdbc.update("delete from reservas where id = ?", id));
@@ -69,7 +77,7 @@ class ReservasInternoWebTest {
     void criarGravaReservaComIdExternoEDevolveSoOIdInterno() throws Exception {
         UUID cliente = UUID.randomUUID();
         UUID idExterno = UUID.randomUUID();
-        when(externo.criar(cliente)).thenReturn(idExterno);
+        when(externo.criar(cliente)).thenReturn(new Criacao.Criada(idExterno));
 
         UUID id = criar(cliente);
 
@@ -80,7 +88,7 @@ class ReservasInternoWebTest {
 
     @Test
     void falhaDoExternoAoCriarNaoGravaNada() throws Exception {
-        when(externo.criar(any())).thenThrow(new RuntimeException("reservas-externo fora"));
+        when(externo.criar(any())).thenReturn(new Criacao.Ambigua(new ResourceAccessException("reservas-externo fora")));
         int antes = totalDeReservas();
 
         requisicao(post("/reservas"), CLIENT_SECRET, "{\"idCliente\":\"" + UUID.randomUUID() + "\"}")
@@ -94,9 +102,9 @@ class ReservasInternoWebTest {
         UUID cliente = UUID.randomUUID();
         UUID externoAntigo = UUID.randomUUID();
         UUID externoNovo = UUID.randomUUID();
-        when(externo.criar(cliente)).thenReturn(externoAntigo);
+        when(externo.criar(cliente)).thenReturn(new Criacao.Criada(externoAntigo));
         UUID antiga = criar(cliente);
-        when(externo.criar(cliente)).thenReturn(externoNovo);
+        when(externo.criar(cliente)).thenReturn(new Criacao.Criada(externoNovo));
 
         UUID nova = trocar(antiga, cliente);
 
@@ -109,10 +117,10 @@ class ReservasInternoWebTest {
     void trocarComCancelamentoFalhandoDevolveANovaEMantemAAntiga_melhorEsforco() throws Exception {
         UUID cliente = UUID.randomUUID();
         UUID externoAntigo = UUID.randomUUID();
-        when(externo.criar(cliente)).thenReturn(externoAntigo);
+        when(externo.criar(cliente)).thenReturn(new Criacao.Criada(externoAntigo));
         UUID antiga = criar(cliente);
-        when(externo.criar(cliente)).thenReturn(UUID.randomUUID());
-        doThrow(new RuntimeException("reservas-externo fora")).when(externo).cancelar(externoAntigo);
+        when(externo.criar(cliente)).thenReturn(new Criacao.Criada(UUID.randomUUID()));
+        when(externo.cancelar(externoAntigo)).thenReturn(new Cancelamento.Ambigua(new ResourceAccessException("reservas-externo fora")));
 
         UUID nova = trocar(antiga, cliente);
 
@@ -124,7 +132,7 @@ class ReservasInternoWebTest {
     void cancelarCancelaNoExternoEApagaALinha() throws Exception {
         UUID cliente = UUID.randomUUID();
         UUID idExterno = UUID.randomUUID();
-        when(externo.criar(cliente)).thenReturn(idExterno);
+        when(externo.criar(cliente)).thenReturn(new Criacao.Criada(idExterno));
         UUID reserva = criar(cliente);
 
         requisicao(delete("/reservas/" + reserva), CLIENT_SECRET, "").andExpect(status().isNoContent());
@@ -137,9 +145,9 @@ class ReservasInternoWebTest {
     void cancelarComFalhaNoExternoDevolve5xxEMantemALinha() throws Exception {
         UUID cliente = UUID.randomUUID();
         UUID idExterno = UUID.randomUUID();
-        when(externo.criar(cliente)).thenReturn(idExterno);
+        when(externo.criar(cliente)).thenReturn(new Criacao.Criada(idExterno));
         UUID reserva = criar(cliente);
-        doThrow(new RuntimeException("reservas-externo fora")).when(externo).cancelar(idExterno);
+        when(externo.cancelar(idExterno)).thenReturn(new Cancelamento.Ambigua(new ResourceAccessException("reservas-externo fora")));
 
         requisicao(delete("/reservas/" + reserva), CLIENT_SECRET, "").andExpect(status().is5xxServerError());
 

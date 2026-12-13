@@ -8,6 +8,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.derso.arquitetura.reservasinterno.ReservasExternoService.Cancelamento;
+import com.derso.arquitetura.reservasinterno.ReservasExternoService.Criacao;
 import com.derso.arquitetura.reservasinterno.dto.ReservaDTO;
 import com.derso.arquitetura.reservasinterno.entity.Reserva;
 
@@ -36,7 +38,7 @@ public class ReservasService {
 
         // NUNCA chamamos o serviço externo dentro de uma transação
 
-        UUID idExterno = servicoExterno.criar(idCliente);
+        UUID idExterno = criarNoExterno(idCliente);
 
         return transactionTemplate.execute(status -> {
             Reserva novaReserva = new Reserva(null, idExterno);
@@ -50,7 +52,7 @@ public class ReservasService {
         Reserva reservaAntiga = repositorio.findById(idReservaAntiga)
             .orElseThrow(() -> new EntityNotFoundException("Reserva não encontrada: " + idReservaAntiga));
 
-        UUID idExternoNovo = servicoExterno.criar(idCliente);
+        UUID idExternoNovo = criarNoExterno(idCliente);
 
         Reserva novaReserva = transactionTemplate.execute(status -> {
             Reserva reserva = new Reserva(null, idExternoNovo);
@@ -66,18 +68,37 @@ public class ReservasService {
     // Já apagada (retentativa depois de sucesso) não é erro. Falha do externo propaga: quem chama registra.
     public void cancelarReserva(UUID id) {
         repositorio.findById(id).ifPresent(reserva -> {
-            servicoExterno.cancelar(reserva.getIdExterno());
-            repositorio.delete(reserva);
+            switch (servicoExterno.cancelar(reserva.getIdExterno())) {
+                case Cancelamento.Cancelada c -> repositorio.delete(reserva);
+                // O 404 não diz se expirou (já liberada) ou se foi confirmada
+                case Cancelamento.NaoCancelavel n ->
+                    throw new IllegalStateException("Reserva " + id + " não cancelável no externo (expirada ou confirmada)");
+                case Cancelamento.Ambigua a -> throw a.causa();
+            }
         });
+    }
+
+    // Falha ambígua propaga: quem chama (sessaocompra) retenta
+    private UUID criarNoExterno(UUID idCliente) {
+        return switch (servicoExterno.criar(idCliente)) {
+            case Criacao.Criada c -> c.idExterno();
+            case Criacao.Ambigua a -> throw a.causa();
+        };
     }
 
     private void liberarMelhorEsforco(Reserva reservaAntiga) {
         try {
-            servicoExterno.cancelar(reservaAntiga.getIdExterno());
-            repositorio.delete(reservaAntiga);
-        } catch (Exception e) {
-            log.warn("Falha ao liberar pré-reserva antiga {} (idExterno {}) — segue órfã até o timeout do serviço externo",
-                reservaAntiga.getId(), reservaAntiga.getIdExterno(), e);
+            switch (servicoExterno.cancelar(reservaAntiga.getIdExterno())) {
+                case Cancelamento.Cancelada c -> repositorio.delete(reservaAntiga);
+                case Cancelamento.NaoCancelavel n -> log.warn(
+                    "Pré-reserva antiga {} (idExterno {}) não cancelável no externo — expirada ou confirmada",
+                    reservaAntiga.getId(), reservaAntiga.getIdExterno());
+                case Cancelamento.Ambigua a -> log.warn(
+                    "Falha ao liberar pré-reserva antiga {} (idExterno {}) — segue órfã até o timeout do serviço externo",
+                    reservaAntiga.getId(), reservaAntiga.getIdExterno(), a.causa());
+            }
+        } catch (RuntimeException e) {
+            log.warn("Falha ao liberar pré-reserva antiga {} (idExterno {})", reservaAntiga.getId(), reservaAntiga.getIdExterno(), e);
         }
     }
 

@@ -9,9 +9,10 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.client.HttpClientErrorException;
 
-import com.derso.arquitetura.pagamentointerno.dto.CriarTransacaoResponse;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Cancelamento;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Consulta;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Criacao;
 import com.derso.arquitetura.pagamentointerno.dto.PagamentoDTO;
 import com.derso.arquitetura.pagamentointerno.entity.Pagamento;
 import com.derso.arquitetura.pagamentointerno.entity.StatusPagamento;
@@ -26,11 +27,6 @@ public class PagamentoService {
     // TODO método/valor fixos — regra de precificação ainda não existe (docs/todo.md).
     private static final String METODO_PLACEHOLDER = "cartao";
     private static final BigDecimal VALOR_PLACEHOLDER = new BigDecimal("100.00");
-
-    // StatusPagamento de pagamento-externo (módulo separado, sem tipos compartilhados)
-    private static final String STATUS_EXPIRADO_NO_GATEWAY = "EXPIRADO";
-    private static final String STATUS_CANCELADO_NO_GATEWAY = "CANCELADO";
-    private static final String STATUS_PAGO_NO_GATEWAY = "PAGO";
 
     // Link a menos disso do vencimento do gateway é renovado, em vez de entregue
     private static final Duration MARGEM_RENOVACAO = Duration.ofMinutes(3);
@@ -100,22 +96,14 @@ public class PagamentoService {
     // URL só é substituída depois de cancelada ou vencida no gateway.
     // Falha ambígua no cancelar propaga sem mexer na linha: a próxima chamada cancela de novo.
     private Optional<PagamentoDTO> renovar(Pagamento pagamento) {
-        CriarTransacaoResponse cancelamento;
-        try {
-            cancelamento = servicoExterno.cancelar(pagamento.getIdExterno());
-        } catch (HttpClientErrorException.Conflict e) {
+        switch (servicoExterno.cancelar(pagamento.getIdExterno())) {
+            case Cancelamento.Encerrada e -> { }
             // Gateway recusa cancelar transação paga; a consulta confirma. Só responde — a linha
             // não muda, quem fecha o estado é o webhook (docs/purchase-flow-design.md#pagamento-da-sessão-tentativa-trocável)
-            CriarTransacaoResponse situacao = servicoExterno.consultar(pagamento.getIdExterno());
-            if (!STATUS_PAGO_NO_GATEWAY.equals(situacao.status())) {
-                throw new IllegalStateException("Cancelamento recusado sem pagamento para " + pagamento.getId() + ": " + situacao.status());
+            case Cancelamento.NaoCancelavel n -> {
+                return Optional.of(confirmarPago(pagamento));
             }
-            return Optional.of(new PagamentoDTO(pagamento.getId(), StatusPagamento.PAGO, null, null));
-        }
-
-        // Só o caminho feliz; outro desfecho falha alto até ganhar tratamento — docs/state-driven-endpoints.md
-        if (!STATUS_CANCELADO_NO_GATEWAY.equals(cancelamento.status()) && !STATUS_EXPIRADO_NO_GATEWAY.equals(cancelamento.status())) {
-            throw new IllegalStateException("Desfecho do cancelamento não tratado para " + pagamento.getId() + ": " + cancelamento.status());
+            case Cancelamento.Ambigua a -> throw a.causa();
         }
 
         // Sem linha afetada, uma chamada concorrente já renovou: a próxima volta segue do estado que ela deixou
@@ -123,6 +111,15 @@ public class PagamentoService {
             repositorio.renovarTentativa(pagamento.getId(), pagamento.getIdExterno(), UUID.randomUUID())
         );
         return Optional.empty();
+    }
+
+    private PagamentoDTO confirmarPago(Pagamento pagamento) {
+        return switch (servicoExterno.consultar(pagamento.getIdExterno())) {
+            case Consulta.Paga p -> new PagamentoDTO(pagamento.getId(), StatusPagamento.PAGO, null, null);
+            case Consulta.NaoPaga n ->
+                throw new IllegalStateException("Cancelamento recusado sem pagamento para " + pagamento.getId() + ": " + n.status());
+            case Consulta.Ambigua a -> throw a.causa();
+        };
     }
 
     private Optional<PagamentoDTO> criarNoGateway(Pagamento pagamento) {
@@ -136,33 +133,30 @@ public class PagamentoService {
         }
 
         // NUNCA chamamos o serviço externo dentro de uma transação — convenção de ReservasService.
-        // Falha ambígua (5xx, timeout) só libera a janela: a próxima chamada repete a mesma chave.
-        CriarTransacaoResponse resposta;
-        try {
-            resposta = servicoExterno.criar(METODO_PLACEHOLDER, VALOR_PLACEHOLDER, pagamento.getChaveIdempotencia());
-        } catch (HttpClientErrorException e) {
-            trocarChave(pagamento);
-            throw new BusinessException("Gateway rejeitou a criação do pagamento");
-        } catch (RuntimeException e) {
-            liberarTentativa(pagamento);
-            throw e;
-        }
-
-        if (STATUS_EXPIRADO_NO_GATEWAY.equals(resposta.status())) {
+        return switch (servicoExterno.criar(METODO_PLACEHOLDER, VALOR_PLACEHOLDER, pagamento.getChaveIdempotencia())) {
+            case Criacao.Criada criada -> Optional.of(registrarUrl(pagamento, criada));
             // Venceu lá antes da URL chegar aqui (ex.: falha ambígua retentada tarde) — expirada no
             // gateway não encerra o pagamento da sessão: a próxima volta abre tentativa nova.
-            trocarChave(pagamento);
-            return Optional.empty();
-        }
+            case Criacao.Expirada e -> {
+                trocarChave(pagamento);
+                yield Optional.empty();
+            }
+            case Criacao.Recusada r -> {
+                trocarChave(pagamento);
+                throw new BusinessException("Gateway rejeitou a criação do pagamento");
+            }
+            // Só libera a janela: a próxima chamada repete a mesma chave
+            case Criacao.Ambigua a -> {
+                liberarTentativa(pagamento);
+                throw a.causa();
+            }
+        };
+    }
 
-        if (resposta.urlPagamento() == null || resposta.vencimento() == null) {
-            liberarTentativa(pagamento);
-            throw new IllegalStateException("Gateway não devolveu URL e vencimento do pagamento: " + pagamento.getId());
-        }
-
+    private PagamentoDTO registrarUrl(Pagamento pagamento, Criacao.Criada criada) {
         int linhas = transactionTemplate.execute(status -> repositorio.registrarUrl(
-            pagamento.getId(), pagamento.getChaveIdempotencia(), resposta.idTransacao(), resposta.urlPagamento(),
-            resposta.vencimento()
+            pagamento.getId(), pagamento.getChaveIdempotencia(), criada.idTransacao(), criada.urlPagamento(),
+            criada.vencimento()
         ));
 
         if (linhas == 0) {
@@ -171,13 +165,11 @@ public class PagamentoService {
             if (atual.getStatus() != StatusPagamento.AGUARDANDO_PAGAMENTO) {
                 throw new IllegalStateException("Tentativa de pagamento trocada durante a criação: " + pagamento.getId());
             }
-            return Optional.of(PagamentoDTO.de(atual));
+            return PagamentoDTO.de(atual);
         }
 
         // Link recém-obtido vai direto, sem passar pela decisão: renovar, se precisar, fica pra próxima chamada
-        return Optional.of(new PagamentoDTO(
-            pagamento.getId(), StatusPagamento.AGUARDANDO_PAGAMENTO, resposta.urlPagamento(), resposta.vencimento()
-        ));
+        return new PagamentoDTO(pagamento.getId(), StatusPagamento.AGUARDANDO_PAGAMENTO, criada.urlPagamento(), criada.vencimento());
     }
 
     private void trocarChave(Pagamento pagamento) {

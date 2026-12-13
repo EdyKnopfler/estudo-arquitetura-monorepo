@@ -3,16 +3,48 @@ package com.derso.arquitetura.reservasinterno;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 import com.derso.arquitetura.reservasinterno.dto.ReservaExternoRequest;
 import com.derso.arquitetura.reservasinterno.dto.ReservaExternoResponse;
+import com.derso.arquitetura.webbase.http.ChamadaHttp;
 import com.derso.arquitetura.webbase.http.TimeoutHttp;
 
+// Cada operação devolve um tipo fechado; recusa que não está nele falha alto —
+// docs/state-handling.md#resultado-de-chamada-a-outro-serviço-tipo-fechado
 @Service
 public class ReservasExternoService {
+
+  public sealed interface Criacao {
+    record Criada(UUID idExterno) implements Criacao {}
+    record Ambigua(RestClientException causa) implements Criacao {}
+  }
+
+  // Não-idempotente (WHERE confirmado=false do lado de lá): 404 = expirada, inexistente ou já
+  // confirmada — ver docs/purchase-flow-design.md
+  public sealed interface Confirmacao {
+    record Confirmada() implements Confirmacao {}
+    record NaoConfirmavel() implements Confirmacao {}
+    record Ambigua(RestClientException causa) implements Confirmacao {}
+  }
+
+  // Reversão da SAGA (volta pra pré-reserva): 404 = lá já não está confirmada
+  public sealed interface Desconfirmacao {
+    record Desconfirmada() implements Desconfirmacao {}
+    record JaNaoConfirmada() implements Desconfirmacao {}
+    record Ambigua(RestClientException causa) implements Desconfirmacao {}
+  }
+
+  // 404 = inexistente/expirada ou já confirmada (o externo não diz qual)
+  public sealed interface Cancelamento {
+    record Cancelada() implements Cancelamento {}
+    record NaoCancelavel() implements Cancelamento {}
+    record Ambigua(RestClientException causa) implements Cancelamento {}
+  }
 
   private final RestClient restClient;
 
@@ -29,47 +61,58 @@ public class ReservasExternoService {
       .build();
   }
 
-  public UUID criar(UUID idCliente) {
-    ReservaExternoRequest requestData = new ReservaExternoRequest(idCliente);
-
-    ReservaExternoResponse responseData =
-        novoRequest("", requestData, ReservaExternoResponse.class);
-
-    return responseData.idReserva();
-  }
-
-  // Não-idempotente (WHERE confirmado=false do lado de lá) — ver docs/purchase-flow-design.md.
-  // Não engole exceção: quem chama precisa distinguir 404 (falha de negócio) de qualquer outra falha (infra/timeout/ambígua).
-  public void confirmar(UUID idExterno) {
-    restClient.put()
-        .uri("/reservas/confirmar/{id}", idExterno)
+  public Criacao criar(UUID idCliente) {
+    var chamada = ChamadaHttp.executar(() -> restClient.post()
+        .uri("/reservas")
+        .contentType(MediaType.APPLICATION_JSON)
+        .body(new ReservaExternoRequest(idCliente))
         .retrieve()
-        .toBodilessEntity();
+        .body(ReservaExternoResponse.class));
+
+    return switch (chamada) {
+      case ChamadaHttp.Resposta<ReservaExternoResponse> r -> new Criacao.Criada(r.corpo().idReserva());
+      case ChamadaHttp.Recusa<ReservaExternoResponse> r -> throw ChamadaHttp.recusaNaoTratada("criar reserva", r);
+      case ChamadaHttp.Ambigua<ReservaExternoResponse> a -> new Criacao.Ambigua(a.causa());
+    };
   }
 
-  // Reversão da SAGA (volta pra pré-reserva). Não engole exceção, mesmo motivo de confirmar.
-  public void desconfirmar(UUID idExterno) {
-    restClient.put()
-        .uri("/reservas/desconfirmar/{id}", idExterno)
-        .retrieve()
-        .toBodilessEntity();
+  public Confirmacao confirmar(UUID idExterno) {
+    return switch (put("/reservas/confirmar/{id}", idExterno)) {
+      case ChamadaHttp.Resposta<?> r -> new Confirmacao.Confirmada();
+      case ChamadaHttp.Recusa<?> r when r.status().isSameCodeAs(HttpStatus.NOT_FOUND) -> new Confirmacao.NaoConfirmavel();
+      case ChamadaHttp.Recusa<?> r -> throw ChamadaHttp.recusaNaoTratada("confirmar reserva " + idExterno, r);
+      case ChamadaHttp.Ambigua<?> a -> new Confirmacao.Ambigua(a.causa());
+    };
   }
 
-  // Melhor esforço — ver ReservasService.trocarReserva / docs/purchase-flow-design.md.
-  public void cancelar(UUID idExterno) {
-    restClient.delete()
+  public Desconfirmacao desconfirmar(UUID idExterno) {
+    return switch (put("/reservas/desconfirmar/{id}", idExterno)) {
+      case ChamadaHttp.Resposta<?> r -> new Desconfirmacao.Desconfirmada();
+      case ChamadaHttp.Recusa<?> r when r.status().isSameCodeAs(HttpStatus.NOT_FOUND) -> new Desconfirmacao.JaNaoConfirmada();
+      case ChamadaHttp.Recusa<?> r -> throw ChamadaHttp.recusaNaoTratada("desconfirmar reserva " + idExterno, r);
+      case ChamadaHttp.Ambigua<?> a -> new Desconfirmacao.Ambigua(a.causa());
+    };
+  }
+
+  public Cancelamento cancelar(UUID idExterno) {
+    var chamada = ChamadaHttp.executar(() -> restClient.delete()
         .uri("/reservas/{id}", idExterno)
         .retrieve()
-        .toBodilessEntity();
+        .toBodilessEntity());
+
+    return switch (chamada) {
+      case ChamadaHttp.Resposta<?> r -> new Cancelamento.Cancelada();
+      case ChamadaHttp.Recusa<?> r when r.status().isSameCodeAs(HttpStatus.NOT_FOUND) -> new Cancelamento.NaoCancelavel();
+      case ChamadaHttp.Recusa<?> r -> throw ChamadaHttp.recusaNaoTratada("cancelar reserva " + idExterno, r);
+      case ChamadaHttp.Ambigua<?> a -> new Cancelamento.Ambigua(a.causa());
+    };
   }
 
-  private <TReq, TRes> TRes novoRequest(String finalDaUrl, TReq requestData, Class<TRes> responseClass) {
-    return restClient.post()
-        .uri("/reservas" + finalDaUrl)
-        .contentType(MediaType.APPLICATION_JSON)
-        .body(requestData)
+  private ChamadaHttp<?> put(String uri, UUID idExterno) {
+    return ChamadaHttp.executar(() -> restClient.put()
+        .uri(uri, idExterno)
         .retrieve()
-        .body(responseClass);
+        .toBodilessEntity());
   }
 
 }

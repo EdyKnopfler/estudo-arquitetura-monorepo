@@ -18,7 +18,9 @@ import com.derso.arquitetura.sessaocompra.dto.CancelamentoDTO;
 import com.derso.arquitetura.sessaocompra.entity.SessaoCompra;
 import com.derso.arquitetura.sessaocompra.entity.SessaoCompraStatus;
 import com.derso.arquitetura.sessaocompra.pagamentointerno.PagamentoInternoClient;
-import com.derso.arquitetura.sessaocompra.pagamentointerno.dto.PagamentoInternoResponse;
+import com.derso.arquitetura.sessaocompra.pagamentointerno.PagamentoInternoClient.SituacaoPagamento;
+import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoClient;
+import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoClient.PreReserva;
 import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoHotelClient;
 import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoVooClient;
 import com.derso.arquitetura.webbase.config.BusinessException;
@@ -29,11 +31,6 @@ import jakarta.persistence.EntityNotFoundException;
 public class SessaoCompraService {
 
     private static final Logger log = LoggerFactory.getLogger(SessaoCompraService.class);
-
-    // StatusPagamento de pagamento-interno (módulo separado, sem tipos compartilhados)
-    private static final String STATUS_AGUARDANDO_PAGAMENTO = "AGUARDANDO_PAGAMENTO";
-    private static final String STATUS_PAGO = "PAGO";
-    private static final String STATUS_CRIANDO = "CRIANDO";
 
     private final SessaoCompraRepository repositorio;
     private final ReservasInternoHotelClient reservasInternoHotelClient;
@@ -70,9 +67,9 @@ public class SessaoCompraService {
         validarSessaoAtiva(sessao);
 
         UUID idReservaAtual = sessao.getIdReservaHotel();
-        UUID idReserva = idReservaAtual == null
+        UUID idReserva = idDaPreReserva(idReservaAtual == null
             ? reservasInternoHotelClient.criar(idCliente)
-            : reservasInternoHotelClient.trocar(idReservaAtual, idCliente);
+            : reservasInternoHotelClient.trocar(idReservaAtual, idCliente));
 
         int linhas = transactionTemplate.execute(status -> repositorio.atualizarHotel(id, idReserva));
         if (linhas == 0) {
@@ -85,9 +82,9 @@ public class SessaoCompraService {
         validarSessaoAtiva(sessao);
 
         UUID idReservaAtual = sessao.getIdReservaVooIda();
-        UUID idReserva = idReservaAtual == null
+        UUID idReserva = idDaPreReserva(idReservaAtual == null
             ? reservasInternoVooClient.criar(idCliente)
-            : reservasInternoVooClient.trocar(idReservaAtual, idCliente);
+            : reservasInternoVooClient.trocar(idReservaAtual, idCliente));
 
         int linhas = transactionTemplate.execute(status -> repositorio.atualizarVooIda(id, idReserva));
         if (linhas == 0) {
@@ -100,14 +97,22 @@ public class SessaoCompraService {
         validarSessaoAtiva(sessao);
 
         UUID idReservaAtual = sessao.getIdReservaVooVolta();
-        UUID idReserva = idReservaAtual == null
+        UUID idReserva = idDaPreReserva(idReservaAtual == null
             ? reservasInternoVooClient.criar(idCliente)
-            : reservasInternoVooClient.trocar(idReservaAtual, idCliente);
+            : reservasInternoVooClient.trocar(idReservaAtual, idCliente));
 
         int linhas = transactionTemplate.execute(status -> repositorio.atualizarVooVolta(id, idReserva));
         if (linhas == 0) {
             throw new BusinessException("Sessão de compra não aceita mais alterações");
         }
+    }
+
+    // Falha ambígua propaga: o front repete a escolha
+    private static UUID idDaPreReserva(PreReserva preReserva) {
+        return switch (preReserva) {
+            case PreReserva.Feita f -> f.idReserva();
+            case PreReserva.Ambigua a -> throw a.causa();
+        };
     }
 
     private SessaoCompra buscarSessaoParaEscolha(UUID id) {
@@ -169,33 +174,28 @@ public class SessaoCompraService {
 
     private IniciarPagamentoResponse pedirPagamento(SessaoCompra sessao) {
         UUID id = sessao.getId();
-        PagamentoInternoResponse pagamento;
-        try {
-            pagamento = pagamentoInternoClient.criar(
-                id, sessao.getIdReservaHotel(), sessao.getIdReservaVooIda(), sessao.getIdReservaVooVolta()
-            );
-        } catch (Exception e) {
-            log.warn("Falha ao criar pagamento para sessão {}, status mantido", id, e);
-            throw new BusinessException("Falha ao iniciar pagamento, tente novamente");
-        }
+        var situacao = pagamentoInternoClient.criar(
+            id, sessao.getIdReservaHotel(), sessao.getIdReservaVooIda(), sessao.getIdReservaVooVolta()
+        );
 
-        // Só responde: o status da sessão fecha pelo fluxo do webhook, não pela retentativa
-        if (STATUS_PAGO.equals(pagamento.status())) {
-            return new IniciarPagamentoResponse(EtapaCompra.JA_PAGO, null, null);
-        }
-
-        // Outra chamada ainda em voo no pagamento-interno; a sessão segue em CRIANDO_PAGAMENTO
-        if (STATUS_CRIANDO.equals(pagamento.status())) {
-            return new IniciarPagamentoResponse(EtapaCompra.AGUARDAR, null, null);
-        }
-
-        // Só o caminho feliz; outro estado falha alto até ganhar tratamento — docs/state-driven-endpoints.md
-        if (!STATUS_AGUARDANDO_PAGAMENTO.equals(pagamento.status())) {
-            throw new IllegalStateException("Estado de pagamento não tratado para sessão " + id + ": " + pagamento.status());
-        }
-
-        transactionTemplate.execute(status -> repositorio.transicionar(id, CONFIRMAR_CRIACAO_PAGAMENTO));
-        return new IniciarPagamentoResponse(EtapaCompra.PAGAR, pagamento.urlPagamento(), pagamento.vencimento());
+        return switch (situacao) {
+            case SituacaoPagamento.AguardandoPagamento a -> {
+                transactionTemplate.execute(status -> repositorio.transicionar(id, CONFIRMAR_CRIACAO_PAGAMENTO));
+                yield new IniciarPagamentoResponse(EtapaCompra.PAGAR, a.urlPagamento(), a.vencimento());
+            }
+            // Só responde: o status da sessão fecha pelo fluxo do webhook, não pela retentativa
+            case SituacaoPagamento.Pago p -> new IniciarPagamentoResponse(EtapaCompra.JA_PAGO, null, null);
+            // Outra chamada ainda em voo no pagamento-interno; a sessão segue em CRIANDO_PAGAMENTO
+            case SituacaoPagamento.EmCriacao e -> new IniciarPagamentoResponse(EtapaCompra.AGUARDAR, null, null);
+            case SituacaoPagamento.Recusado r -> {
+                log.warn("pagamento-interno recusou criar o pagamento da sessão {}: {} {} — status mantido", id, r.status(), r.corpo());
+                throw new BusinessException("Falha ao iniciar pagamento, tente novamente");
+            }
+            case SituacaoPagamento.Ambiguo a -> {
+                log.warn("Falha ao criar pagamento para sessão {}, status mantido", id, a.causa());
+                throw new BusinessException("Falha ao iniciar pagamento, tente novamente");
+            }
+        };
     }
 
     // Chamado pelo TimeoutTask, com a sessão já marcada CANCELANDO. Prazo é só do job: a requisição
@@ -203,18 +203,26 @@ public class SessaoCompraService {
     public void desfazerPreReservas(CancelamentoDTO sessao) {
         try {
             if (sessao.idReservaHotel() != null) {
-                reservasInternoHotelClient.cancelar(sessao.idReservaHotel());
+                cancelarPreReserva(reservasInternoHotelClient, sessao.idReservaHotel());
             }
             if (sessao.idReservaVooIda() != null) {
-                reservasInternoVooClient.cancelar(sessao.idReservaVooIda());
+                cancelarPreReserva(reservasInternoVooClient, sessao.idReservaVooIda());
             }
             if (sessao.idReservaVooVolta() != null) {
-                reservasInternoVooClient.cancelar(sessao.idReservaVooVolta());
+                cancelarPreReserva(reservasInternoVooClient, sessao.idReservaVooVolta());
             }
             repositorio.transicionar(sessao.id(), CONCLUIR_CANCELAMENTO);
         } catch (Exception e) {
             log.warn("Falha ao desfazer pré-reservas da sessão expirada {}", sessao.id(), e);
             repositorio.transicionar(sessao.id(), FALHAR_CANCELAMENTO);
+        }
+    }
+
+    // Falha ambígua lança: desfazerPreReservas marca FALHA_CANCELAMENTO
+    private static void cancelarPreReserva(ReservasInternoClient cliente, UUID idReserva) {
+        switch (cliente.cancelar(idReserva)) {
+            case ReservasInternoClient.Cancelamento.Cancelada c -> { }
+            case ReservasInternoClient.Cancelamento.Ambigua a -> throw a.causa();
         }
     }
 

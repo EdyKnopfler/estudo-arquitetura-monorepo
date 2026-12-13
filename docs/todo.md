@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T22:04:02Z
+  at: 2026-12-13T22:33:31Z
 ---
 # Pendências
 
@@ -194,10 +194,15 @@ Desenho em [state-handling.md](state-handling.md) e [saga-choreography.md](saga-
 - [X] laço com função de decisão
   - [X] `PagamentoService`
   - [X] `SessaoCompraService.iniciarPagamento` no mesmo formato
-- [ ] tipo fechado por operação nos clientes HTTP (externos e internos); classificação definitivo × ambíguo em `web-base`
-- [ ] webhook: status traduzido pra enum local, com `DESCONHECIDO`
+- [X] tipo fechado por operação nos clientes HTTP (externos e internos); classificação definitivo × ambíguo em `web-base`
+  - `SessaoCompraClient` (em `pagamento-interno`) fica pro item do "0 linhas", junto com o desfecho no corpo
+- [X] webhook: status traduzido pra enum local, com `DESCONHECIDO`
 - [ ] "0 linhas" em `pagamentoEfetuado`/`pagamentoRecusado`/`marcarStatusCancelamento`: relê e decide; endpoints de serviço respondem o desfecho, `SessaoCompraClient` decide por ele
 - [ ] handlers da SAGA: interface `executar`/`desfazer`, `MensagemSaga`, registrador genérico, SLF4J com rastreio no MDC
 - [ ] `definirHotel`/`VooIda`/`VooVolta` → método único por `ItemViagem`, mesma API; as 3 queries ficam (JPQL não parametriza coluna)
 - [ ] transações, neste refactor: `@Transactional` no service; método que chama a rede usa `TransactionTemplate` só nos trechos de banco; ponto de entrada que chama o repositório direto (ex.: `TimeoutTask`, handlers da SAGA) leva `@Transactional` na query
-- [ ] testes: mocks dos clientes passam a devolver o tipo fechado; testes dos handlers reescritos sobre `executar`/`desfazer`; testes de integração dos clientes conferem o tipo fechado; novos testes da função de decisão e das transições do enum
+- [ ] testes
+  - [X] mocks dos clientes devolvem o tipo fechado; testes de integração dos clientes conferem o tipo fechado; tradução testada sem HTTP
+  - [X] testes da função de decisão
+  - [ ] testes das transições do enum — só a da sessão existe; faltam pagamento e reserva
+  - [ ] testes dos handlers reescritos sobre `executar`/`desfazer`

@@ -1,8 +1,7 @@
 package com.derso.arquitetura.reservasinterno;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.Duration;
 import java.util.UUID;
@@ -11,18 +10,21 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.springframework.web.client.HttpClientErrorException;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import com.derso.arquitetura.reservasinterno.ReservasExternoService.Cancelamento;
+import com.derso.arquitetura.reservasinterno.ReservasExternoService.Confirmacao;
+import com.derso.arquitetura.reservasinterno.ReservasExternoService.Criacao;
+import com.derso.arquitetura.reservasinterno.ReservasExternoService.Desconfirmacao;
 import com.derso.arquitetura.webbase.teste.CredenciaisDev;
 import com.derso.arquitetura.webbase.teste.ServicoEmContainer;
 
 // Contrato HTTP real com reservas-externo em container (ServicoEmContainer). Chaos desligado
-// via SIMULACAO_RESULTADO (a requisição parte do ReservasExternoService, não do teste). Os 404 daqui
-// são o que ReservasSagas trata como falha de negócio. Integrado: só roda com -Pintegrado.
+// via SIMULACAO_RESULTADO (a requisição parte do ReservasExternoService, não do teste). Confere a
+// tradução de cada resposta HTTP no tipo fechado da operação. Integrado: só roda com -Pintegrado.
 @Tag("integrado")
 class ReservasExternoServiceIntegrationTest {
 
@@ -79,56 +81,60 @@ class ReservasExternoServiceIntegrationTest {
         }
     }
 
+    private static UUID criar() {
+        return assertInstanceOf(Criacao.Criada.class, servico.criar(UUID.randomUUID())).idExterno();
+    }
+
     @Test
     void criarEConfirmarDentroDoPrazo() {
-        UUID idExterno = servico.criar(UUID.randomUUID());
+        UUID idExterno = criar();
 
         assertNotNull(idExterno);
-        assertDoesNotThrow(() -> servico.confirmar(idExterno));
+        assertInstanceOf(Confirmacao.Confirmada.class, servico.confirmar(idExterno));
     }
 
     @Test
     void confirmarDuasVezesDevolve404NaSegunda() {
-        UUID idExterno = servico.criar(UUID.randomUUID());
+        UUID idExterno = criar();
         servico.confirmar(idExterno);
 
-        assertThrows(HttpClientErrorException.NotFound.class, () -> servico.confirmar(idExterno));
+        assertInstanceOf(Confirmacao.NaoConfirmavel.class, servico.confirmar(idExterno));
     }
 
     @Test
     void confirmarInexistenteDevolve404() {
-        assertThrows(HttpClientErrorException.NotFound.class, () -> servico.confirmar(UUID.randomUUID()));
+        assertInstanceOf(Confirmacao.NaoConfirmavel.class, servico.confirmar(UUID.randomUUID()));
     }
 
     @Test
     void desconfirmarConfirmadaPermiteConfirmarDeNovo() {
-        UUID idExterno = servico.criar(UUID.randomUUID());
+        UUID idExterno = criar();
         servico.confirmar(idExterno);
 
-        assertDoesNotThrow(() -> servico.desconfirmar(idExterno));
-        assertDoesNotThrow(() -> servico.confirmar(idExterno));
+        assertInstanceOf(Desconfirmacao.Desconfirmada.class, servico.desconfirmar(idExterno));
+        assertInstanceOf(Confirmacao.Confirmada.class, servico.confirmar(idExterno));
     }
 
     @Test
     void desconfirmarNaoConfirmadaDevolve404() {
-        UUID idExterno = servico.criar(UUID.randomUUID());
+        UUID idExterno = criar();
 
-        assertThrows(HttpClientErrorException.NotFound.class, () -> servico.desconfirmar(idExterno));
+        assertInstanceOf(Desconfirmacao.JaNaoConfirmada.class, servico.desconfirmar(idExterno));
     }
 
     @Test
     void cancelarNaoConfirmadaFunciona() {
-        UUID idExterno = servico.criar(UUID.randomUUID());
+        UUID idExterno = criar();
 
-        assertDoesNotThrow(() -> servico.cancelar(idExterno));
+        assertInstanceOf(Cancelamento.Cancelada.class, servico.cancelar(idExterno));
     }
 
     @Test
     void cancelarConfirmadaDevolve404() {
-        UUID idExterno = servico.criar(UUID.randomUUID());
+        UUID idExterno = criar();
         servico.confirmar(idExterno);
 
-        assertThrows(HttpClientErrorException.NotFound.class, () -> servico.cancelar(idExterno));
+        assertInstanceOf(Cancelamento.NaoCancelavel.class, servico.cancelar(idExterno));
     }
 
 }

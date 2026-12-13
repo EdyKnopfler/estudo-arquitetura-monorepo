@@ -13,10 +13,11 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.web.client.ResourceAccessException;
 
 import com.derso.arquitetura.pagamentointerno.PagamentoExternoService;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Estorno;
 import com.derso.arquitetura.pagamentointerno.PagamentoRepository;
-import com.derso.arquitetura.pagamentointerno.dto.CriarTransacaoResponse;
 import com.derso.arquitetura.pagamentointerno.entity.Pagamento;
 import com.derso.arquitetura.pagamentointerno.entity.StatusPagamento;
 import com.derso.arquitetura.sagas.Encaminhamento;
@@ -35,7 +36,7 @@ class PagamentoSagasTest {
         Pagamento pagamento = pagamento(StatusPagamento.PAGO);
         UUID id = pagamento.getId();
         UUID idExterno = pagamento.getIdExterno();
-        when(servicoExterno.estornar(idExterno)).thenReturn(situacao("ESTORNADO"));
+        when(servicoExterno.estornar(idExterno)).thenReturn(new Estorno.Estornado());
 
         ResultadoHandler resultado = pagamentoSagas.reverter(pagamento, "rastreio-1");
 
@@ -58,7 +59,7 @@ class PagamentoSagasTest {
     @Test
     void falhaNoEstornoVaiPraFilaDeErrosSemReverterNada() {
         Pagamento pagamento = pagamento(StatusPagamento.PAGO);
-        when(servicoExterno.estornar(pagamento.getIdExterno())).thenThrow(new RuntimeException("gateway fora"));
+        when(servicoExterno.estornar(pagamento.getIdExterno())).thenReturn(new Estorno.Ambigua(new ResourceAccessException("gateway fora")));
 
         ResultadoHandler resultado = pagamentoSagas.reverter(pagamento, "rastreio-3");
 
@@ -70,7 +71,7 @@ class PagamentoSagasTest {
     @Test
     void estornoSemEstornadoNoGatewayTambemVaiPraFilaDeErros() {
         Pagamento pagamento = pagamento(StatusPagamento.PAGO);
-        when(servicoExterno.estornar(pagamento.getIdExterno())).thenReturn(situacao("PAGO"));
+        when(servicoExterno.estornar(pagamento.getIdExterno())).thenReturn(new Estorno.NaoEstornado("status PAGO"));
 
         ResultadoHandler resultado = pagamentoSagas.reverter(pagamento, "rastreio-4");
 
@@ -96,10 +97,6 @@ class PagamentoSagasTest {
         when(pagamento.getIdExterno()).thenReturn(UUID.randomUUID());
         when(pagamento.getStatus()).thenReturn(status);
         return pagamento;
-    }
-
-    private static CriarTransacaoResponse situacao(String status) {
-        return new CriarTransacaoResponse(UUID.randomUUID(), status, null, null);
     }
 
 }

@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -46,13 +45,16 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.web.client.ResourceAccessException;
 
 import com.derso.arquitetura.webbase.teste.PostgresTestcontainersConfig;
 import com.derso.arquitetura.sessaocompra.app.dto.CriacaoSessaoResponse;
 import com.derso.arquitetura.sessaocompra.entity.SessaoCompra;
 import com.derso.arquitetura.sessaocompra.timeout.TimeoutTask;
 import com.derso.arquitetura.sessaocompra.pagamentointerno.PagamentoInternoClient;
-import com.derso.arquitetura.sessaocompra.pagamentointerno.dto.PagamentoInternoResponse;
+import com.derso.arquitetura.sessaocompra.pagamentointerno.PagamentoInternoClient.SituacaoPagamento;
+import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoClient.Cancelamento;
+import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoClient.PreReserva;
 import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoHotelClient;
 import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoVooClient;
 import com.derso.arquitetura.webbase.jwt.UsuarioAutenticado;
@@ -98,12 +100,14 @@ class SessaoCompraFluxoTest {
 
     @BeforeEach
     void mockaReservasInterno() {
-        when(hotelClient.criar(any())).thenAnswer(invocation -> UUID.randomUUID());
-        when(hotelClient.trocar(any(), any())).thenAnswer(invocation -> UUID.randomUUID());
-        when(vooClient.criar(any())).thenAnswer(invocation -> UUID.randomUUID());
-        when(vooClient.trocar(any(), any())).thenAnswer(invocation -> UUID.randomUUID());
+        when(hotelClient.criar(any())).thenAnswer(invocation -> new PreReserva.Feita(UUID.randomUUID()));
+        when(hotelClient.trocar(any(), any())).thenAnswer(invocation -> new PreReserva.Feita(UUID.randomUUID()));
+        when(vooClient.criar(any())).thenAnswer(invocation -> new PreReserva.Feita(UUID.randomUUID()));
+        when(vooClient.trocar(any(), any())).thenAnswer(invocation -> new PreReserva.Feita(UUID.randomUUID()));
         when(pagamentoInternoClient.criar(any(), any(), any(), any()))
-            .thenReturn(respostaPagamento("AGUARDANDO_PAGAMENTO"));
+            .thenReturn(aguardandoPagamento());
+        when(hotelClient.cancelar(any())).thenReturn(new Cancelamento.Cancelada());
+        when(vooClient.cancelar(any())).thenReturn(new Cancelamento.Cancelada());
     }
 
     @AfterEach
@@ -135,18 +139,18 @@ class SessaoCompraFluxoTest {
         UUID ida = UUID.randomUUID();
         UUID volta = UUID.randomUUID();
 
-        when(hotelClient.criar(cliente)).thenReturn(hotel);
+        when(hotelClient.criar(cliente)).thenReturn(new PreReserva.Feita(hotel));
         putComoCliente(sessao, "/hotel", cliente).andExpect(status().isOk());
         assertEquals(hotel, linha(sessao).get("id_reserva_hotel"));
         assertNull(linha(sessao).get("id_reserva_voo_ida"));
         assertNull(linha(sessao).get("id_reserva_voo_volta"));
 
-        when(vooClient.criar(cliente)).thenReturn(ida);
+        when(vooClient.criar(cliente)).thenReturn(new PreReserva.Feita(ida));
         putComoCliente(sessao, "/voo-ida", cliente).andExpect(status().isOk());
         assertEquals(ida, linha(sessao).get("id_reserva_voo_ida"));
         assertNull(linha(sessao).get("id_reserva_voo_volta"));
 
-        when(vooClient.criar(cliente)).thenReturn(volta);
+        when(vooClient.criar(cliente)).thenReturn(new PreReserva.Feita(volta));
         putComoCliente(sessao, "/voo-volta", cliente).andExpect(status().isOk());
 
         Map<String, Object> linha = linha(sessao);
@@ -197,8 +201,8 @@ class SessaoCompraFluxoTest {
         UUID cliente = UUID.randomUUID();
         UUID sessao = criarSessaoCompleta(cliente);
         when(pagamentoInternoClient.criar(any(), any(), any(), any()))
-            .thenThrow(new RuntimeException("pagamento-interno fora"))
-            .thenReturn(respostaPagamento("AGUARDANDO_PAGAMENTO"));
+            .thenReturn(pagamentoInternoFora())
+            .thenReturn(aguardandoPagamento());
 
         putComoCliente(sessao, "/iniciando-pagamento", cliente).andExpect(status().isConflict());
         assertEquals("CRIANDO_PAGAMENTO", linha(sessao).get("status"));
@@ -387,7 +391,7 @@ class SessaoCompraFluxoTest {
     void falhaAoDesfazerPreReservasNoTimeoutRegistraFalhaCancelamento() throws Exception {
         UUID cliente = UUID.randomUUID();
         UUID sessao = criarSessaoCompleta(cliente);
-        doThrow(new RuntimeException("reservas-interno fora")).when(hotelClient).cancelar(any());
+        when(hotelClient.cancelar(any())).thenReturn(new Cancelamento.Ambigua(new ResourceAccessException("reservas-interno fora")));
         expirar(sessao);
 
         new TimeoutTask(repositorio, servico).processaTimeouts();
@@ -400,7 +404,7 @@ class SessaoCompraFluxoTest {
         UUID cliente = UUID.randomUUID();
         UUID sessao = criarSessaoCompleta(cliente);
         when(pagamentoInternoClient.criar(any(), any(), any(), any()))
-            .thenThrow(new RuntimeException("pagamento-interno fora"));
+            .thenReturn(pagamentoInternoFora());
         putComoCliente(sessao, "/iniciando-pagamento", cliente).andExpect(status().isConflict());
         Object hotelAntes = linha(sessao).get("id_reserva_hotel");
 
@@ -430,7 +434,7 @@ class SessaoCompraFluxoTest {
         UUID sessao = criarSessaoCompleta(cliente);
         putComoCliente(sessao, "/iniciando-pagamento", cliente).andExpect(status().isOk());
         when(pagamentoInternoClient.criar(any(), any(), any(), any()))
-            .thenReturn(new PagamentoInternoResponse(UUID.randomUUID(), "PAGO", null, null));
+            .thenReturn(new SituacaoPagamento.Pago());
 
         putComoCliente(sessao, "/iniciando-pagamento", cliente)
             .andExpect(status().isOk())
@@ -445,7 +449,7 @@ class SessaoCompraFluxoTest {
         UUID cliente = UUID.randomUUID();
         UUID sessao = criarSessaoCompleta(cliente);
         when(pagamentoInternoClient.criar(any(), any(), any(), any()))
-            .thenReturn(new PagamentoInternoResponse(UUID.randomUUID(), "CRIANDO", null, null));
+            .thenReturn(new SituacaoPagamento.EmCriacao());
 
         putComoCliente(sessao, "/iniciando-pagamento", cliente)
             .andExpect(status().isOk())
@@ -459,7 +463,9 @@ class SessaoCompraFluxoTest {
     void estadoDePagamentoNaoTratadoFalhaAltoEMantemCriando() throws Exception {
         UUID cliente = UUID.randomUUID();
         UUID sessao = criarSessaoCompleta(cliente);
-        when(pagamentoInternoClient.criar(any(), any(), any(), any())).thenReturn(respostaPagamento("INESPERADO"));
+        // A tradução do status desconhecido está em PagamentoInternoClientTraducaoTest
+        when(pagamentoInternoClient.criar(any(), any(), any(), any()))
+            .thenThrow(new IllegalStateException("Status de pagamento não tratado: INESPERADO"));
 
         putComoCliente(sessao, "/iniciando-pagamento", cliente).andExpect(status().is5xxServerError());
 
@@ -496,8 +502,8 @@ class SessaoCompraFluxoTest {
         UUID sessao = criarSessao(cliente);
         UUID primeira = UUID.randomUUID();
         UUID segunda = UUID.randomUUID();
-        when(hotelClient.criar(cliente)).thenReturn(primeira);
-        when(hotelClient.trocar(primeira, cliente)).thenReturn(segunda);
+        when(hotelClient.criar(cliente)).thenReturn(new PreReserva.Feita(primeira));
+        when(hotelClient.trocar(primeira, cliente)).thenReturn(new PreReserva.Feita(segunda));
 
         putComoCliente(sessao, "/hotel", cliente).andExpect(status().isOk());
         putComoCliente(sessao, "/hotel", cliente).andExpect(status().isOk());
@@ -511,7 +517,7 @@ class SessaoCompraFluxoTest {
     void falhaNaReservaNaoGravaNadaNaSessao() throws Exception {
         UUID cliente = UUID.randomUUID();
         UUID sessao = criarSessao(cliente);
-        when(hotelClient.criar(any())).thenThrow(new RuntimeException("reservas-interno fora"));
+        when(hotelClient.criar(any())).thenReturn(new PreReserva.Ambigua(new ResourceAccessException("reservas-interno fora")));
 
         putComoCliente(sessao, "/hotel", cliente).andExpect(status().is5xxServerError());
 
@@ -604,8 +610,12 @@ class SessaoCompraFluxoTest {
         return authentication(autenticacao);
     }
 
-    private static PagamentoInternoResponse respostaPagamento(String status) {
-        return new PagamentoInternoResponse(UUID.randomUUID(), status, URL_PAGAMENTO, VENCIMENTO);
+    private static SituacaoPagamento aguardandoPagamento() {
+        return new SituacaoPagamento.AguardandoPagamento(URL_PAGAMENTO, VENCIMENTO);
+    }
+
+    private static SituacaoPagamento pagamentoInternoFora() {
+        return new SituacaoPagamento.Ambiguo(new ResourceAccessException("pagamento-interno fora"));
     }
 
 }

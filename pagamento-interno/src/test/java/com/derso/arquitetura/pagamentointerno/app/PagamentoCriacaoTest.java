@@ -59,7 +59,9 @@ import com.derso.arquitetura.webbase.teste.PostgresTestcontainersConfig;
 import com.derso.arquitetura.pagamentointerno.PagamentoExternoService;
 import com.derso.arquitetura.pagamentointerno.PagamentoRepository;
 import com.derso.arquitetura.pagamentointerno.dto.CriarPagamentoRequest;
-import com.derso.arquitetura.pagamentointerno.dto.CriarTransacaoResponse;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Cancelamento;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Consulta;
+import com.derso.arquitetura.pagamentointerno.PagamentoExternoService.Criacao;
 import com.derso.arquitetura.pagamentointerno.dto.PagamentoDTO;
 import com.derso.arquitetura.pagamentointerno.entity.StatusPagamento;
 import com.derso.arquitetura.pagamentointerno.sessaocompra.SessaoCompraClient;
@@ -110,7 +112,7 @@ class PagamentoCriacaoTest {
     void sucessoGravaLinhaAguardandoEDevolveIdInternoEUrl() throws Exception {
         UUID idSessao = novaSessao();
         CriarPagamentoRequest pedido = novoPedido();
-        CriarTransacaoResponse resposta = respostaDoGateway();
+        Criacao.Criada resposta = respostaDoGateway();
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class))).thenReturn(resposta);
 
         PagamentoDTO dto = criar(idSessao, pedido)
@@ -136,9 +138,9 @@ class PagamentoCriacaoTest {
     @Test
     void transacaoExpiradaNoGatewayAbreTentativaNovaNaMesmaChamada() throws Exception {
         UUID idSessao = novaSessao();
-        CriarTransacaoResponse nova = respostaDoGateway();
+        Criacao.Criada nova = respostaDoGateway();
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class)))
-            .thenReturn(new CriarTransacaoResponse(UUID.randomUUID(), "EXPIRADO", "http://gateway/pagar/vencida", Instant.now().minus(Duration.ofMinutes(1))))
+            .thenReturn(new Criacao.Expirada())
             .thenReturn(nova);
 
         PagamentoDTO dto = criar(idSessao, novoPedido())
@@ -157,8 +159,8 @@ class PagamentoCriacaoTest {
     @Test
     void depoisDoEstornoAvancarDeNovoAbreTentativaNova() throws Exception {
         UUID idSessao = novaSessao();
-        CriarTransacaoResponse estornada = respostaDoGateway();
-        CriarTransacaoResponse nova = respostaDoGateway();
+        Criacao.Criada estornada = respostaDoGateway();
+        Criacao.Criada nova = respostaDoGateway();
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class))).thenReturn(estornada, nova);
         criar(idSessao, novoPedido()).andExpect(status().isOk());
         UUID id = (UUID) linhaDaSessao(idSessao).get("id");
@@ -189,14 +191,13 @@ class PagamentoCriacaoTest {
         verify(externo, times(1)).criar(anyString(), any(BigDecimal.class), any(UUID.class));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = { "CANCELADO", "EXPIRADO" })
-    void linkPertoDeVencerCancelaNoGatewayEEntregaOutro(String desfechoDoCancelamento) throws Exception {
+    @Test
+    void linkPertoDeVencerCancelaNoGatewayEEntregaOutro() throws Exception {
         UUID idSessao = novaSessao();
-        CriarTransacaoResponse antiga = respostaDoGateway(Duration.ofMinutes(1));
-        CriarTransacaoResponse nova = respostaDoGateway();
+        Criacao.Criada antiga = respostaDoGateway(Duration.ofMinutes(1));
+        Criacao.Criada nova = respostaDoGateway();
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class))).thenReturn(antiga).thenReturn(nova);
-        when(externo.cancelar(antiga.idTransacao())).thenReturn(situacao(antiga, desfechoDoCancelamento));
+        when(externo.cancelar(antiga.idTransacao())).thenReturn(new Cancelamento.Encerrada());
 
         PagamentoDTO primeira = criar(idSessao, novoPedido()).andReturn().getResponse().getContentAsString().transform(this::lerDTO);
         PagamentoDTO renovada = criar(idSessao, novoPedido())
@@ -217,11 +218,10 @@ class PagamentoCriacaoTest {
     @Test
     void renovacaoQueAchaPagoRespondePagoSemTrocarATentativa() throws Exception {
         UUID idSessao = novaSessao();
-        CriarTransacaoResponse antiga = respostaDoGateway(Duration.ofMinutes(1));
+        Criacao.Criada antiga = respostaDoGateway(Duration.ofMinutes(1));
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class))).thenReturn(antiga);
-        when(externo.cancelar(antiga.idTransacao()))
-            .thenThrow(HttpClientErrorException.create(HttpStatus.CONFLICT, "Conflict", HttpHeaders.EMPTY, new byte[0], null));
-        when(externo.consultar(antiga.idTransacao())).thenReturn(situacao(antiga, "PAGO"));
+        when(externo.cancelar(antiga.idTransacao())).thenReturn(new Cancelamento.NaoCancelavel());
+        when(externo.consultar(antiga.idTransacao())).thenReturn(new Consulta.Paga());
 
         criar(idSessao, novoPedido()).andExpect(status().isOk());
         PagamentoDTO dto = criar(idSessao, novoPedido())
@@ -256,12 +256,12 @@ class PagamentoCriacaoTest {
     @Test
     void falhaAmbiguaNoCancelamentoMantemOLinkEARetentativaCancelaDeNovo() throws Exception {
         UUID idSessao = novaSessao();
-        CriarTransacaoResponse antiga = respostaDoGateway(Duration.ofMinutes(1));
-        CriarTransacaoResponse nova = respostaDoGateway();
+        Criacao.Criada antiga = respostaDoGateway(Duration.ofMinutes(1));
+        Criacao.Criada nova = respostaDoGateway();
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class))).thenReturn(antiga).thenReturn(nova);
         when(externo.cancelar(antiga.idTransacao()))
-            .thenThrow(HttpServerErrorException.create(HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", HttpHeaders.EMPTY, new byte[0], null))
-            .thenReturn(situacao(antiga, "CANCELADO"));
+            .thenReturn(new Cancelamento.Ambigua(HttpServerErrorException.create(HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", HttpHeaders.EMPTY, new byte[0], null)))
+            .thenReturn(new Cancelamento.Encerrada());
 
         criar(idSessao, novoPedido()).andExpect(status().isOk());
         criar(idSessao, novoPedido()).andExpect(status().is5xxServerError());
@@ -281,7 +281,7 @@ class PagamentoCriacaoTest {
     void falhaAmbiguaMantemCriandoEARetentativaRepeteAMesmaChave() throws Exception {
         UUID idSessao = novaSessao();
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class)))
-            .thenThrow(HttpServerErrorException.create(HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", HttpHeaders.EMPTY, new byte[0], null))
+            .thenReturn(new Criacao.Ambigua(HttpServerErrorException.create(HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", HttpHeaders.EMPTY, new byte[0], null)))
             .thenReturn(respostaDoGateway());
 
         criar(idSessao, novoPedido()).andExpect(status().is5xxServerError());
@@ -300,7 +300,7 @@ class PagamentoCriacaoTest {
     void falhaCertaDevolve409MantemCriandoEARetentativaUsaChaveNova() throws Exception {
         UUID idSessao = novaSessao();
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class)))
-            .thenThrow(HttpClientErrorException.create(HttpStatus.CONFLICT, "Conflict", HttpHeaders.EMPTY, new byte[0], null))
+            .thenReturn(new Criacao.Recusada())
             .thenReturn(respostaDoGateway());
 
         criar(idSessao, novoPedido()).andExpect(status().isConflict());
@@ -341,7 +341,7 @@ class PagamentoCriacaoTest {
     void timeoutMantemCriandoEARetentativaRepeteAMesmaChave() throws Exception {
         UUID idSessao = novaSessao();
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class)))
-            .thenThrow(new ResourceAccessException("Read timed out"))
+            .thenReturn(new Criacao.Ambigua(new ResourceAccessException("Read timed out")))
             .thenReturn(respostaDoGateway());
 
         criar(idSessao, novoPedido()).andExpect(status().is5xxServerError());
@@ -354,27 +354,9 @@ class PagamentoCriacaoTest {
     }
 
     @Test
-    void respostaSemUrlMantemCriandoEARetentativaRepeteAMesmaChave() throws Exception {
-        UUID idSessao = novaSessao();
-        when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class)))
-            .thenReturn(new CriarTransacaoResponse(UUID.randomUUID(), "PENDENTE", null, vencimentoNoGateway()))
-            .thenReturn(respostaDoGateway());
-
-        criar(idSessao, novoPedido()).andExpect(status().is5xxServerError());
-        Map<String, Object> depoisDaFalha = linhaDaSessao(idSessao);
-        assertEquals("CRIANDO", depoisDaFalha.get("status"));
-        assertNull(depoisDaFalha.get("id_externo"));
-
-        criar(idSessao, novoPedido()).andExpect(status().isOk());
-
-        List<UUID> chaves = chavesEnviadas(2);
-        assertEquals(chaves.get(0), chaves.get(1));
-    }
-
-    @Test
     void chamadaDentroDaJanelaDeOutraEmVooRespondeCriandoSemChamarOGateway() throws Exception {
         UUID idSessao = novaSessao();
-        CriarTransacaoResponse resposta = respostaDoGateway();
+        Criacao.Criada resposta = respostaDoGateway();
         CountDownLatch primeiraNoGateway = new CountDownLatch(1);
         CountDownLatch liberaPrimeira = new CountDownLatch(1);
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class))).thenAnswer(invocacao -> {
@@ -410,7 +392,7 @@ class PagamentoCriacaoTest {
     void janelaOcupadaSemChamadaEmVooSoRepeteAChaveDepoisQueExpira() throws Exception {
         UUID idSessao = novaSessao();
         when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class)))
-            .thenThrow(new ResourceAccessException("Read timed out"))
+            .thenReturn(new Criacao.Ambigua(new ResourceAccessException("Read timed out")))
             .thenReturn(respostaDoGateway());
         criar(idSessao, novoPedido()).andExpect(status().is5xxServerError());
         ocuparJanela(idSessao, Instant.now());
@@ -443,7 +425,7 @@ class PagamentoCriacaoTest {
                 liberaPrimeira.await(10, TimeUnit.SECONDS);
                 return respostaDoGateway();
             }
-            throw HttpClientErrorException.create(HttpStatus.CONFLICT, "Conflict", HttpHeaders.EMPTY, new byte[0], null);
+            return new Criacao.Recusada();
         });
 
         ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -488,17 +470,13 @@ class PagamentoCriacaoTest {
         return new CriarPagamentoRequest(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
     }
 
-    private static CriarTransacaoResponse respostaDoGateway() {
+    private static Criacao.Criada respostaDoGateway() {
         return respostaDoGateway(Duration.ofMinutes(15));
     }
 
-    private static CriarTransacaoResponse respostaDoGateway(Duration prazo) {
+    private static Criacao.Criada respostaDoGateway(Duration prazo) {
         UUID idTransacao = UUID.randomUUID();
-        return new CriarTransacaoResponse(idTransacao, "PENDENTE", "http://gateway/pagar/" + idTransacao, vencimentoNoGateway(prazo));
-    }
-
-    private static CriarTransacaoResponse situacao(CriarTransacaoResponse transacao, String status) {
-        return new CriarTransacaoResponse(transacao.idTransacao(), status, transacao.urlPagamento(), transacao.vencimento());
+        return new Criacao.Criada(idTransacao, "http://gateway/pagar/" + idTransacao, vencimentoNoGateway(prazo));
     }
 
     private static Instant vencimentoNoGateway() {

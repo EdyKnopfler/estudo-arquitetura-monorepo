@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.derso.arquitetura.pagamentointerno.dto.WebhookRequest;
 import com.derso.arquitetura.pagamentointerno.entity.Pagamento;
 import com.derso.arquitetura.pagamentointerno.entity.StatusPagamento;
 import com.derso.arquitetura.pagamentointerno.sessaocompra.SessaoCompraClient;
@@ -26,10 +27,6 @@ import com.derso.arquitetura.sagas.Messaging;
 public class WebhookService {
 
     private static final Logger log = LoggerFactory.getLogger(WebhookService.class);
-
-    // StatusPagamento de pagamento-externo (módulo separado, sem tipos compartilhados)
-    private static final String STATUS_PAGO_NO_GATEWAY = "PAGO";
-    private static final String STATUS_RECUSADO_NO_GATEWAY = "RECUSADO";
 
     // Bem acima de uma execução (chamada a sessaocompra + publicação): passou disso, quem ocupou caiu
     public static final Duration JANELA_INTENCOES = Duration.ofMinutes(1);
@@ -55,15 +52,17 @@ public class WebhookService {
         sagas.configurarServico(filaPagamento, Optional.empty(), Optional.empty());
     }
 
-    public void receber(UUID idTransacao, String status) {
+    public void receber(WebhookRequest aviso) {
+        UUID idTransacao = aviso.idTransacao();
         // TODO idTransacao de tentativa anterior (renovada) não acha linha — correlação em docs/to-decide.md
         Pagamento pagamento = repositorio.findByIdExterno(idTransacao)
             .orElseThrow(() -> new IllegalStateException("Webhook sem pagamento correspondente: " + idTransacao));
 
-        switch (status) {
-            case STATUS_PAGO_NO_GATEWAY -> pago(pagamento);
-            case STATUS_RECUSADO_NO_GATEWAY -> recusado(pagamento);
-            default -> throw new IllegalStateException("Status de webhook não tratado para " + pagamento.getId() + ": " + status);
+        switch (aviso.situacao()) {
+            case PAGO -> pago(pagamento);
+            case RECUSADO -> recusado(pagamento);
+            case DESCONHECIDO -> throw new IllegalStateException(
+                "Status de webhook não tratado para " + pagamento.getId() + ": " + aviso.status());
         }
     }
 

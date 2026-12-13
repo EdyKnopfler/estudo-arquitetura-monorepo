@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T21:36:37Z
+  at: 2026-12-13T22:33:12Z
 ---
 # Tratamento de estado no código
 
@@ -34,11 +34,14 @@ Desenho de como os serviços internos conciliam estado — a forma no código da
 ## Resultado de chamada a outro serviço: tipo fechado
 
 - todo cliente HTTP, externo ou interno, traduz a resposta num tipo fechado por operação (`sealed interface` + records)
-  - ex.: confirmar reserva → `Confirmada | NaoConfirmavel | Ambigua`; cancelar pagamento → `Cancelada | JaPaga | Ambigua`; criar pagamento (cliente de `pagamento-interno`) → `Pago | EmCriacao | AguardandoPagamento(url, vencimento)`
+  - ex.: confirmar reserva → `Confirmada | NaoConfirmavel | Ambigua`; cancelar pagamento → `Encerrada | NaoCancelavel | Ambigua`; criar pagamento (cliente de `pagamento-interno`) → `AguardandoPagamento(url, vencimento) | Pago | EmCriacao | Recusado | Ambiguo`
   - quem chama trata com `switch` exaustivo: variante nova não compila sem tratamento
-- definitivo × ambíguo (resposta 4xx × 5xx/timeout): classificação numa função comum em `web-base`; o significado de cada código fica no cliente da operação
+- definitivo × ambíguo (resposta 4xx × 5xx/timeout): classificação comum em [`ChamadaHttp`](../web-base/src/main/java/com/derso/arquitetura/webbase/http/ChamadaHttp.java); o significado de cada código fica no cliente da operação
+  - 4xx ou status que o cliente não prevê: falha alto, não vira variante
 - status em string de outro serviço só existe dentro do cliente que traduz
-- entrada (webhook): o DTO traduz pra enum local, com `DESCONHECIDO` (`@JsonEnumDefaultValue`) — cai no falha alto
+- estorno nunca lança: `NaoEstornado` e `Ambigua` vão pra DLQ sem repassar — a compensação não segue com o cliente cobrado
+- entrada (webhook): o DTO mantém a string e traduz pra enum local, com `DESCONHECIDO` — cai no falha alto
+  - por quê não `@JsonEnumDefaultValue`: perderia o valor recebido na mensagem do erro, e depende de feature do Jackson ligada
 - sem tipo compartilhado entre módulos: cada lado tem sua tradução
 - descartado: `Resultado` genérico (`Ok | Rejeitado(código) | Ambiguo`) — devolve a interpretação do código pra quem chama
 
