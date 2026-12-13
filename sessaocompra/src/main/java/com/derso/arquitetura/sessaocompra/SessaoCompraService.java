@@ -18,6 +18,7 @@ import com.derso.arquitetura.sessaocompra.app.dto.AvisoPagamentoResponse.Desfech
 import com.derso.arquitetura.sessaocompra.app.dto.EtapaCompra;
 import com.derso.arquitetura.sessaocompra.app.dto.IniciarPagamentoResponse;
 import com.derso.arquitetura.sessaocompra.dto.CancelamentoDTO;
+import com.derso.arquitetura.sessaocompra.entity.ItemViagem;
 import com.derso.arquitetura.sessaocompra.entity.SessaoCompra;
 import com.derso.arquitetura.sessaocompra.entity.SessaoCompraStatus;
 import com.derso.arquitetura.sessaocompra.entity.TransicaoSessaoCompra;
@@ -66,49 +67,35 @@ public class SessaoCompraService {
     // Nunca chamar reservas-interno dentro de transação (convenção de ReservasService).
     // Ver docs/purchase-flow-design.md.
 
-    public void definirHotel(UUID id, UUID idCliente) {
+    public void definirItem(UUID id, ItemViagem item, UUID idCliente) {
         SessaoCompra sessao = buscarSessaoParaEscolha(id);
         validarSessaoAtiva(sessao);
 
-        UUID idReservaAtual = sessao.getIdReservaHotel();
+        ReservasInternoClient cliente = clienteDe(item);
+        UUID idReservaAtual = item.reservaEm(sessao);
         UUID idReserva = idDaPreReserva(idReservaAtual == null
-            ? reservasInternoHotelClient.criar(idCliente)
-            : reservasInternoHotelClient.trocar(idReservaAtual, idCliente));
+            ? cliente.criar(idCliente)
+            : cliente.trocar(idReservaAtual, idCliente));
 
-        int linhas = transactionTemplate.execute(status -> repositorio.atualizarHotel(id, idReserva));
+        int linhas = transactionTemplate.execute(status -> gravarReserva(id, item, idReserva));
         if (linhas == 0) {
             throw new BusinessException("Sessão de compra não aceita mais alterações");
         }
     }
 
-    public void definirVooIda(UUID id, UUID idCliente) {
-        SessaoCompra sessao = buscarSessaoParaEscolha(id);
-        validarSessaoAtiva(sessao);
-
-        UUID idReservaAtual = sessao.getIdReservaVooIda();
-        UUID idReserva = idDaPreReserva(idReservaAtual == null
-            ? reservasInternoVooClient.criar(idCliente)
-            : reservasInternoVooClient.trocar(idReservaAtual, idCliente));
-
-        int linhas = transactionTemplate.execute(status -> repositorio.atualizarVooIda(id, idReserva));
-        if (linhas == 0) {
-            throw new BusinessException("Sessão de compra não aceita mais alterações");
-        }
+    private ReservasInternoClient clienteDe(ItemViagem item) {
+        return switch (item) {
+            case HOTEL -> reservasInternoHotelClient;
+            case VOO_IDA, VOO_VOLTA -> reservasInternoVooClient;
+        };
     }
 
-    public void definirVooVolta(UUID id, UUID idCliente) {
-        SessaoCompra sessao = buscarSessaoParaEscolha(id);
-        validarSessaoAtiva(sessao);
-
-        UUID idReservaAtual = sessao.getIdReservaVooVolta();
-        UUID idReserva = idDaPreReserva(idReservaAtual == null
-            ? reservasInternoVooClient.criar(idCliente)
-            : reservasInternoVooClient.trocar(idReservaAtual, idCliente));
-
-        int linhas = transactionTemplate.execute(status -> repositorio.atualizarVooVolta(id, idReserva));
-        if (linhas == 0) {
-            throw new BusinessException("Sessão de compra não aceita mais alterações");
-        }
+    private int gravarReserva(UUID id, ItemViagem item, UUID idReserva) {
+        return switch (item) {
+            case HOTEL -> repositorio.atualizarHotel(id, idReserva);
+            case VOO_IDA -> repositorio.atualizarVooIda(id, idReserva);
+            case VOO_VOLTA -> repositorio.atualizarVooVolta(id, idReserva);
+        };
     }
 
     // Falha ambígua propaga: o front repete a escolha

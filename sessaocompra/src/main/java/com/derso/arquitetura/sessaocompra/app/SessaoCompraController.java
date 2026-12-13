@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.derso.arquitetura.sessaocompra.SessaoCompraService;
+import com.derso.arquitetura.sessaocompra.entity.ItemViagem;
 import com.derso.arquitetura.sessaocompra.app.dto.CriacaoSessaoResponse;
 import com.derso.arquitetura.sessaocompra.app.dto.IniciarPagamentoResponse;
 import com.derso.arquitetura.webbase.jwt.UsuarioAutenticado;
@@ -37,19 +38,19 @@ public class SessaoCompraController {
     @PutMapping("/{id}/hotel")
     @PreAuthorize("@sessaoOwnership.pertence(#id, authentication)")
     public void definirHotel(@PathVariable("id") UUID id, @AuthenticationPrincipal UsuarioAutenticado usuario) {
-        service.definirHotel(id, UUID.fromString(usuario.id()));
+        service.definirItem(id, ItemViagem.HOTEL, UUID.fromString(usuario.id()));
     }
 
     @PutMapping("/{id}/voo-ida")
     @PreAuthorize("@sessaoOwnership.pertence(#id, authentication)")
     public void definirVooIda(@PathVariable("id") UUID id, @AuthenticationPrincipal UsuarioAutenticado usuario) {
-        service.definirVooIda(id, UUID.fromString(usuario.id()));
+        service.definirItem(id, ItemViagem.VOO_IDA, UUID.fromString(usuario.id()));
     }
 
     @PutMapping("/{id}/voo-volta")
     @PreAuthorize("@sessaoOwnership.pertence(#id, authentication)")
     public void definirVooVolta(@PathVariable("id") UUID id, @AuthenticationPrincipal UsuarioAutenticado usuario) {
-        service.definirVooVolta(id, UUID.fromString(usuario.id()));
+        service.definirItem(id, ItemViagem.VOO_VOLTA, UUID.fromString(usuario.id()));
     }
 
     @PutMapping("/{id}/iniciando-pagamento")
