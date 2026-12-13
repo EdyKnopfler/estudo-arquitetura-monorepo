@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T19:45:03Z
+  at: 2026-12-13T23:52:05Z
 ---
 # A decidir
 
@@ -39,7 +39,7 @@ Decisões em aberto. O que já está decidido e falta implementar fica em [todo.
 
 ### Rastreio
 
-- [ ] rastreio também nas chamadas HTTP entre serviços (ex.: header), pra correlacionar os logs dos dois lados com o MDC — [desenho dos logs](saga-choreography.md#desenho--nó-da-cadeia-como-interface)
+- [ ] rastreio também nas chamadas HTTP entre serviços (ex.: header), pra correlacionar os logs dos dois lados com o MDC — [desenho dos logs](saga-choreography.md#peças)
 
 ### Erros catastróficos
 

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,7 @@ import com.derso.arquitetura.pagamentointerno.PagamentoRepository;
 import com.derso.arquitetura.pagamentointerno.entity.Pagamento;
 import com.derso.arquitetura.pagamentointerno.entity.StatusPagamento;
 import com.derso.arquitetura.sagas.Encaminhamento;
+import com.derso.arquitetura.sagas.MensagemSaga;
 import com.derso.arquitetura.sagas.Messaging;
 import com.derso.arquitetura.sagas.ResultadoHandler;
 import com.derso.arquitetura.sagas.RetornoBroker;
@@ -29,7 +31,7 @@ class PagamentoSagasTest {
 
     private final PagamentoExternoService servicoExterno = mock(PagamentoExternoService.class);
     private final PagamentoRepository repositorio = mock(PagamentoRepository.class);
-    private final PagamentoSagas pagamentoSagas = new PagamentoSagas(mock(Messaging.class), servicoExterno, repositorio);
+    private final PagamentoSagas pagamentoSagas = new PagamentoSagas(servicoExterno, repositorio);
 
     @Test
     void reverterPagoEstornaReabreALinhaEDevolveAckParaTras() {
@@ -38,7 +40,7 @@ class PagamentoSagasTest {
         UUID idExterno = pagamento.getIdExterno();
         when(servicoExterno.estornar(idExterno)).thenReturn(new Estorno.Estornado());
 
-        ResultadoHandler resultado = pagamentoSagas.reverter(pagamento, "rastreio-1");
+        ResultadoHandler resultado = pagamentoSagas.reverter(pagamento);
 
         verify(repositorio).reabrirAposEstorno(eq(id), eq(idExterno), any());
         assertEquals(RetornoBroker.ACK, resultado.retornoBroker());
@@ -49,7 +51,7 @@ class PagamentoSagasTest {
     void reverterJaReabertoNaoEstornaDeNovoESegueParaTras() {
         Pagamento pagamento = pagamento(StatusPagamento.CRIANDO);
 
-        ResultadoHandler resultado = pagamentoSagas.reverter(pagamento, "rastreio-2");
+        ResultadoHandler resultado = pagamentoSagas.reverter(pagamento);
 
         verify(servicoExterno, never()).estornar(any());
         assertEquals(Encaminhamento.PARA_TRAS, resultado.encaminhamento());
@@ -61,7 +63,7 @@ class PagamentoSagasTest {
         Pagamento pagamento = pagamento(StatusPagamento.PAGO);
         when(servicoExterno.estornar(pagamento.getIdExterno())).thenReturn(new Estorno.Ambigua(new ResourceAccessException("gateway fora")));
 
-        ResultadoHandler resultado = pagamentoSagas.reverter(pagamento, "rastreio-3");
+        ResultadoHandler resultado = pagamentoSagas.reverter(pagamento);
 
         verify(repositorio, never()).reabrirAposEstorno(any(), any(), any());
         assertEquals(RetornoBroker.NACK_DLQ, resultado.retornoBroker());
@@ -73,22 +75,32 @@ class PagamentoSagasTest {
         Pagamento pagamento = pagamento(StatusPagamento.PAGO);
         when(servicoExterno.estornar(pagamento.getIdExterno())).thenReturn(new Estorno.NaoEstornado("status PAGO"));
 
-        ResultadoHandler resultado = pagamentoSagas.reverter(pagamento, "rastreio-4");
+        ResultadoHandler resultado = pagamentoSagas.reverter(pagamento);
 
         verify(repositorio, never()).reabrirAposEstorno(any(), any(), any());
         assertEquals(RetornoBroker.NACK_DLQ, resultado.retornoBroker());
     }
 
     @Test
-    void idPagamentoDaMensagemLeOCampo() {
-        UUID id = UUID.randomUUID();
+    void executeSegueParaFrenteSemChamarOGateway() {
+        Pagamento pagamento = pagamento(StatusPagamento.PAGO);
+        when(repositorio.findById(pagamento.getId())).thenReturn(Optional.of(pagamento));
 
-        assertEquals(id, PagamentoSagas.idPagamentoDaMensagem(Map.of("idPagamento", id.toString())));
+        ResultadoHandler resultado = pagamentoSagas.executar(mensagem(Messaging.EXECUTE, pagamento.getId()));
+
+        verify(servicoExterno, never()).estornar(any());
+        assertEquals(Encaminhamento.PARA_FRENTE, resultado.encaminhamento());
     }
 
     @Test
-    void idPagamentoAusenteNaMensagemLanca() {
-        assertThrows(IllegalArgumentException.class, () -> PagamentoSagas.idPagamentoDaMensagem(Map.of()));
+    void mensagemSemIdPagamentoLanca() {
+        assertThrows(IllegalArgumentException.class,
+            () -> pagamentoSagas.desfazer(new MensagemSaga("pagamento", Map.of("tipo", Messaging.DESFACA))));
+    }
+
+    // como chega do broker: UUID serializado como string
+    private static MensagemSaga mensagem(double tipo, UUID idPagamento) {
+        return new MensagemSaga("pagamento", Map.of("tipo", tipo, "idPagamento", idPagamento.toString()));
     }
 
     private static Pagamento pagamento(StatusPagamento status) {

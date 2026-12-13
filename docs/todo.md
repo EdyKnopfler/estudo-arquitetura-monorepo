@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T23:19:14Z
+  at: 2026-12-13T23:52:04Z
 ---
 # Pendências
 
@@ -190,7 +190,7 @@ Estratégia e comandos: [testing-strategy.md](testing-strategy.md). Integrados p
 
 ### Refactor do tratamento de estado
 
-Desenho em [state-handling.md](state-handling.md) e [saga-choreography.md](saga-choreography.md#desenho--nó-da-cadeia-como-interface).
+Desenho em [state-handling.md](state-handling.md) e [saga-choreography.md](saga-choreography.md#peças).
 
 - [X] transições por operação, num enum por módulo; as queries recebem origens e destino como parâmetro
 - [X] laço com função de decisão
@@ -199,11 +199,11 @@ Desenho em [state-handling.md](state-handling.md) e [saga-choreography.md](saga-
 - [X] tipo fechado por operação nos clientes HTTP (externos e internos); classificação definitivo × ambíguo em `web-base`
 - [X] webhook: status traduzido pra enum local, com `DESCONHECIDO`
 - [X] "0 linhas" em `pagamentoEfetuado`/`pagamentoRecusado`/`marcarStatusCancelamento`: relê e decide; endpoints de serviço respondem o desfecho, `SessaoCompraClient` decide por ele
-- [ ] handlers da SAGA: interface `executar`/`desfazer`, `MensagemSaga`, registrador genérico, SLF4J com rastreio no MDC
+- [X] handlers da SAGA: interface `executar`/`desfazer`, `MensagemSaga`, registrador genérico, SLF4J com rastreio no MDC
 - [ ] `definirHotel`/`VooIda`/`VooVolta` → método único por `ItemViagem`, mesma API; as 3 queries ficam (JPQL não parametriza coluna)
 - [ ] transações, neste refactor: `@Transactional` no service; método que chama a rede usa `TransactionTemplate` só nos trechos de banco; ponto de entrada que chama o repositório direto (ex.: `TimeoutTask`, handlers da SAGA) leva `@Transactional` na query
-- [ ] testes
+- [X] testes
   - [X] mocks dos clientes devolvem o tipo fechado; testes de integração dos clientes conferem o tipo fechado; tradução testada sem HTTP
   - [X] testes da função de decisão
   - [X] testes das transições do enum: as regras da tabela, não a tabela
-  - [ ] testes dos handlers reescritos sobre `executar`/`desfazer`
+  - [X] testes dos handlers reescritos sobre `executar`/`desfazer`

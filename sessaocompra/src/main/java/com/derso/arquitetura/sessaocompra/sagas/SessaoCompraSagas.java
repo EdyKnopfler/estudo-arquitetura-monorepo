@@ -1,17 +1,15 @@
 package com.derso.arquitetura.sessaocompra.sagas;
 
-import java.io.IOException;
-import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.SmartLifecycle;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import com.derso.arquitetura.sagas.Encaminhamento;
-import com.derso.arquitetura.sagas.Messaging;
+import com.derso.arquitetura.sagas.MensagemSaga;
+import com.derso.arquitetura.sagas.NoSaga;
 import com.derso.arquitetura.sagas.ResultadoHandler;
 import com.derso.arquitetura.sessaocompra.SessaoCompraService;
 
@@ -19,72 +17,37 @@ import com.derso.arquitetura.sessaocompra.SessaoCompraService;
 // Sem fila anterior nem próxima: nada segue daqui.
 @Component
 @Profile("sagas")
-public class SessaoCompraSagas implements SmartLifecycle {
+public class SessaoCompraSagas implements NoSaga {
 
-    @Value("${sagas.estafila}")
-    public String estaFila;
+    private static final Logger log = LoggerFactory.getLogger(SessaoCompraSagas.class);
 
-    private final Messaging sagas;
     private final SessaoCompraService servico;
 
-    private boolean running = false;
-
-    public SessaoCompraSagas(Messaging sagas, SessaoCompraService servico) {
-        this.sagas = sagas;
+    public SessaoCompraSagas(SessaoCompraService servico) {
         this.servico = servico;
     }
 
     @Override
-    public void start() {
-        try {
-            sagas.configurarServico(estaFila, Optional.empty(), Optional.empty());
-            sagas.iniciarConsumo(estaFila + "-consumer", estaFila, Optional.empty(), Optional.empty(), this::tratar);
-            running = true;
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
+    public ResultadoHandler executar(MensagemSaga mensagem) {
+        UUID idSessao = mensagem.uuid("idSessaoCompra");
+        return desfecho(servico.viagemReservada(idSessao), idSessao, "viagem reservada");
     }
 
-    // package-private pra testar direto, sem broker
-    ResultadoHandler tratar(Map<String, Object> mensagem) {
-        double tipo = ((Number) mensagem.getOrDefault("tipo", Messaging.EXECUTE)).doubleValue();
-        Object rastreio = mensagem.get("rastreio");
-        UUID idSessao = idSessaoDaMensagem(mensagem);
+    @Override
+    public ResultadoHandler desfazer(MensagemSaga mensagem) {
+        UUID idSessao = mensagem.uuid("idSessaoCompra");
+        return desfecho(servico.voltarAoPedido(idSessao), idSessao, "voltou ao pedido");
+    }
 
-        boolean feito = tipo == Messaging.EXECUTE
-            ? servico.viagemReservada(idSessao)
-            : servico.voltarAoPedido(idSessao);
-
+    private static ResultadoHandler desfecho(boolean feito, UUID idSessao, String acao) {
         if (!feito) {
             // TODO sessão fora de PAGAMENTO_EFETUADO (ex.: PUT da sessão ainda com o job de pendências) — caso não
             // tratado. Provisório: fila de erros sem encaminhar; exceção aqui dispararia DESFACA e estornaria tudo.
-            System.err.println("[sessaocompra] sessão " + idSessao + " fora do estado esperado — rastreio=" + rastreio);
+            log.error("Sessão {} fora do estado esperado", idSessao);
             return ResultadoHandler.nackDlq(Encaminhamento.NENHUM);
         }
-
-        System.out.println("[sessaocompra] " + (tipo == Messaging.EXECUTE ? "viagem reservada" : "voltou ao pedido")
-            + " — rastreio=" + rastreio);
+        log.info("Sessão {}: {}", idSessao, acao);
         return ResultadoHandler.ack(Encaminhamento.NENHUM);
-    }
-
-    // Id ausente ou inválido lança: o Messaging dá nack (sem fila anterior, não publica DESFACA)
-    static UUID idSessaoDaMensagem(Map<String, Object> mensagem) {
-        Object valor = mensagem.get("idSessaoCompra");
-        if (valor == null) {
-            throw new IllegalArgumentException("Mensagem da SAGA sem idSessaoCompra");
-        }
-        return UUID.fromString(valor.toString());
-    }
-
-    @Override
-    public void stop() {
-        sagas.pararConsumo();
-        running = false;
-    }
-
-    @Override
-    public boolean isRunning() {
-        return running;
     }
 
 }

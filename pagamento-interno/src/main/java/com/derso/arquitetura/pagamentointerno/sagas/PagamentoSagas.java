@@ -1,12 +1,9 @@
 package com.derso.arquitetura.pagamentointerno.sagas;
 
-import java.io.IOException;
-import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.SmartLifecycle;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
@@ -16,77 +13,50 @@ import com.derso.arquitetura.pagamentointerno.PagamentoRepository;
 import com.derso.arquitetura.pagamentointerno.entity.Pagamento;
 import com.derso.arquitetura.pagamentointerno.entity.TransicaoPagamento;
 import com.derso.arquitetura.sagas.Encaminhamento;
-import com.derso.arquitetura.sagas.Messaging;
+import com.derso.arquitetura.sagas.MensagemSaga;
+import com.derso.arquitetura.sagas.NoSaga;
 import com.derso.arquitetura.sagas.ResultadoHandler;
 
 import jakarta.persistence.EntityNotFoundException;
 
 @Component
 @Profile("sagas")
-public class PagamentoSagas implements SmartLifecycle {
+public class PagamentoSagas implements NoSaga {
 
-    @Value("${sagas.estafila}")
-    public String estaFila;
+    private static final Logger log = LoggerFactory.getLogger(PagamentoSagas.class);
 
-    @Value("${sagas.filaanterior:#{null}}")
-    public String filaAnterior;
-
-    @Value("${sagas.proximafila:#{null}}")
-    public String proximaFila;
-
-    private final Messaging sagas;
     private final PagamentoExternoService servicoExterno;
     private final PagamentoRepository repositorio;
 
-    private boolean running = false;
-
-    public PagamentoSagas(Messaging sagas, PagamentoExternoService servicoExterno, PagamentoRepository repositorio) {
-        this.sagas = sagas;
+    public PagamentoSagas(PagamentoExternoService servicoExterno, PagamentoRepository repositorio) {
         this.servicoExterno = servicoExterno;
         this.repositorio = repositorio;
     }
 
+    // A cobrança já aconteceu no gateway (webhook gravou PAGO), só segue a cadeia
     @Override
-    public void start() {
-        try {
-            Optional<String> optFilaAnterior = Optional.ofNullable(filaAnterior);
-            Optional<String> optProximaFila = Optional.ofNullable(proximaFila);
+    public ResultadoHandler executar(MensagemSaga mensagem) {
+        Pagamento pagamento = pagamento(mensagem);
+        log.info("Pagamento {} pago, seguindo", pagamento.getId());
+        return ResultadoHandler.ack(Encaminhamento.PARA_FRENTE);
+    }
 
-            sagas.configurarServico(estaFila, optFilaAnterior, optProximaFila);
+    @Override
+    public ResultadoHandler desfazer(MensagemSaga mensagem) {
+        return reverter(pagamento(mensagem));
+    }
 
-            sagas.iniciarConsumo(
-                estaFila + "-consumer",
-                estaFila,
-                optFilaAnterior,
-                optProximaFila,
-                mensagem -> {
-                    double tipo = ((Number) mensagem.getOrDefault("tipo", Messaging.EXECUTE)).doubleValue();
-                    Object rastreio = mensagem.get("rastreio");
-                    UUID idPagamento = idPagamentoDaMensagem(mensagem);
-
-                    Pagamento pagamento = repositorio.findById(idPagamento)
-                        .orElseThrow(() -> new EntityNotFoundException("Pagamento não encontrado: " + idPagamento));
-
-                    // EXECUTE: a cobrança já aconteceu no gateway (webhook gravou PAGO), só segue a cadeia
-                    if (tipo == Messaging.EXECUTE) {
-                        System.out.println("[pagamento] pago, seguindo — rastreio=" + rastreio);
-                        return ResultadoHandler.ack(Encaminhamento.PARA_FRENTE);
-                    }
-                    return reverter(pagamento, rastreio);
-                }
-            );
-
-            running = true;
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
+    private Pagamento pagamento(MensagemSaga mensagem) {
+        UUID idPagamento = mensagem.uuid("idPagamento");
+        return repositorio.findById(idPagamento)
+            .orElseThrow(() -> new EntityNotFoundException("Pagamento não encontrado: " + idPagamento));
     }
 
     // package-private pra testar direto, sem passar pela mensagem/repositório (mesmo padrão de ReservasSagas)
-    ResultadoHandler reverter(Pagamento pagamento, Object rastreio) {
+    ResultadoHandler reverter(Pagamento pagamento) {
         // Fora de PAGO: já revertido (DESFACA repetido) — nada a estornar
         if (!TransicaoPagamento.REABRIR_APOS_ESTORNO.aceita(pagamento.getStatus())) {
-            System.out.println("[pagamento] já revertido (" + pagamento.getStatus() + "), seguindo — rastreio=" + rastreio);
+            log.info("Pagamento {} já revertido ({}), seguindo", pagamento.getId(), pagamento.getStatus());
             return ResultadoHandler.ack(Encaminhamento.PARA_TRAS);
         }
 
@@ -95,38 +65,18 @@ public class PagamentoSagas implements SmartLifecycle {
         switch (servicoExterno.estornar(pagamento.getIdExterno())) {
             case Estorno.Estornado e -> { }
             case Estorno.NaoEstornado n -> {
-                System.err.println("[pagamento] estorno recusado — rastreio=" + rastreio + " — " + n.detalhe());
+                log.error("Estorno do pagamento {} recusado: {}", pagamento.getId(), n.detalhe());
                 return ResultadoHandler.nackDlq(Encaminhamento.NENHUM);
             }
             case Estorno.Ambigua a -> {
-                System.err.println("[pagamento] falha ao estornar — rastreio=" + rastreio + " — " + a.causa().getMessage());
+                log.error("Falha ao estornar o pagamento {}", pagamento.getId(), a.causa());
                 return ResultadoHandler.nackDlq(Encaminhamento.NENHUM);
             }
         }
 
         repositorio.reabrirAposEstorno(pagamento.getId(), pagamento.getIdExterno(), UUID.randomUUID());
-        System.out.println("[pagamento] estornado — rastreio=" + rastreio);
+        log.info("Pagamento {} estornado", pagamento.getId());
         return ResultadoHandler.ack(Encaminhamento.PARA_TRAS);
-    }
-
-    // Id ausente ou inválido lança: o Messaging trata como erro não capturado (nack + DESFACA pra trás)
-    static UUID idPagamentoDaMensagem(Map<String, Object> mensagem) {
-        Object valor = mensagem.get("idPagamento");
-        if (valor == null) {
-            throw new IllegalArgumentException("Mensagem da SAGA sem idPagamento");
-        }
-        return UUID.fromString(valor.toString());
-    }
-
-    @Override
-    public void stop() {
-        sagas.pararConsumo();
-        running = false;
-    }
-
-    @Override
-    public boolean isRunning() {
-        return running;
     }
 
 }

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import com.derso.arquitetura.reservasinterno.ReservasRepository;
 import com.derso.arquitetura.reservasinterno.entity.Reserva;
 import com.derso.arquitetura.reservasinterno.entity.TransicaoReserva;
 import com.derso.arquitetura.sagas.Encaminhamento;
+import com.derso.arquitetura.sagas.MensagemSaga;
 import com.derso.arquitetura.sagas.Messaging;
 import com.derso.arquitetura.sagas.ResultadoHandler;
 import com.derso.arquitetura.sagas.RetornoBroker;
@@ -33,11 +35,12 @@ class ReservasSagasTest {
 
     private final ReservasExternoService servicoExterno = mock(ReservasExternoService.class);
     private final ReservasRepository repositorio = mock(ReservasRepository.class);
-    private final Messaging sagas = mock(Messaging.class);
     private final ReservasSagas reservasSagas;
 
     ReservasSagasTest() {
-        reservasSagas = new ReservasSagas(new ConsumersSaga(List.of()), sagas, servicoExterno, repositorio);
+        reservasSagas = new ReservasSagas(new ConsumersSaga(List.of(
+            new ConsumersSaga.Consumer("voo-ida", "idReservaVooIda"),
+            new ConsumersSaga.Consumer("voo-volta", "idReservaVooVolta"))), servicoExterno, repositorio);
     }
 
     @Test
@@ -46,7 +49,7 @@ class ReservasSagasTest {
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
         when(servicoExterno.confirmar(idExterno)).thenReturn(new Confirmacao.Confirmada());
 
-        ResultadoHandler resultado = reservasSagas.confirmar(reserva, "hotel", "rastreio-1");
+        ResultadoHandler resultado = reservasSagas.confirmar(reserva);
 
         verify(servicoExterno).confirmar(idExterno);
         verify(repositorio).transicionar(reserva.getId(), TransicaoReserva.CONFIRMAR);
@@ -61,7 +64,7 @@ class ReservasSagasTest {
 
         when(servicoExterno.confirmar(idExterno)).thenReturn(new Confirmacao.NaoConfirmavel());
 
-        ResultadoHandler resultado = reservasSagas.confirmar(reserva, "hotel", "rastreio-2");
+        ResultadoHandler resultado = reservasSagas.confirmar(reserva);
 
         assertEquals(RetornoBroker.ACK, resultado.retornoBroker());
         assertEquals(Encaminhamento.PARA_TRAS, resultado.encaminhamento());
@@ -76,7 +79,7 @@ class ReservasSagasTest {
             HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", HttpHeaders.EMPTY, new byte[0], null
         )));
 
-        ResultadoHandler resultado = reservasSagas.confirmar(reserva, "hotel", "rastreio-3");
+        ResultadoHandler resultado = reservasSagas.confirmar(reserva);
 
         assertEquals(RetornoBroker.ACK, resultado.retornoBroker());
         assertEquals(Encaminhamento.NENHUM, resultado.encaminhamento());
@@ -89,7 +92,7 @@ class ReservasSagasTest {
 
         when(servicoExterno.confirmar(idExterno)).thenReturn(new Confirmacao.Ambigua(new ResourceAccessException("timeout")));
 
-        ResultadoHandler resultado = reservasSagas.confirmar(reserva, "hotel", "rastreio-4");
+        ResultadoHandler resultado = reservasSagas.confirmar(reserva);
 
         assertEquals(RetornoBroker.ACK, resultado.retornoBroker());
         assertEquals(Encaminhamento.NENHUM, resultado.encaminhamento());
@@ -101,7 +104,7 @@ class ReservasSagasTest {
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
         when(servicoExterno.desconfirmar(idExterno)).thenReturn(new Desconfirmacao.Desconfirmada());
 
-        ResultadoHandler resultado = reservasSagas.reverter(reserva, "hotel", "rastreio-5");
+        ResultadoHandler resultado = reservasSagas.reverter(reserva);
 
         verify(servicoExterno).desconfirmar(idExterno);
         verify(repositorio).transicionar(reserva.getId(), TransicaoReserva.REVERTER);
@@ -115,7 +118,7 @@ class ReservasSagasTest {
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
         when(servicoExterno.desconfirmar(idExterno)).thenReturn(new Desconfirmacao.JaNaoConfirmada());
 
-        ResultadoHandler resultado = reservasSagas.reverter(reserva, "hotel", "rastreio-6");
+        ResultadoHandler resultado = reservasSagas.reverter(reserva);
 
         verify(repositorio).transicionar(reserva.getId(), TransicaoReserva.REVERTER);
         assertEquals(Encaminhamento.PARA_TRAS, resultado.encaminhamento());
@@ -127,7 +130,7 @@ class ReservasSagasTest {
         Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
         when(servicoExterno.desconfirmar(idExterno)).thenReturn(new Desconfirmacao.Ambigua(new ResourceAccessException("reservas-externo indisponível")));
 
-        ResultadoHandler resultado = reservasSagas.reverter(reserva, "hotel", "rastreio-7");
+        ResultadoHandler resultado = reservasSagas.reverter(reserva);
 
         verify(repositorio, never()).transicionar(any(), any(TransicaoReserva.class));
         assertEquals(RetornoBroker.ACK, resultado.retornoBroker());
@@ -135,20 +138,26 @@ class ReservasSagasTest {
     }
 
     @Test
-    void idReservaDaMensagemLeOCampoDoNo() {
-        UUID ida = UUID.randomUUID();
-        UUID volta = UUID.randomUUID();
+    void cadaNoLeASuaReservaPeloCampoid() {
+        Reserva ida = new Reserva(UUID.randomUUID(), UUID.randomUUID());
+        Reserva volta = new Reserva(UUID.randomUUID(), UUID.randomUUID());
+        when(repositorio.findById(ida.getId())).thenReturn(Optional.of(ida));
+        when(repositorio.findById(volta.getId())).thenReturn(Optional.of(volta));
+        when(servicoExterno.confirmar(any())).thenReturn(new Confirmacao.Confirmada());
         // como chega do broker: UUID serializado como string
-        Map<String, Object> mensagem = Map.of("idReservaVooIda", ida.toString(), "idReservaVooVolta", volta.toString());
+        Map<String, Object> campos = Map.of(
+            "tipo", Messaging.EXECUTE, "idReservaVooIda", ida.getId().toString(), "idReservaVooVolta", volta.getId().toString());
 
-        assertEquals(ida, ReservasSagas.idReservaDaMensagem(mensagem, "idReservaVooIda"));
-        assertEquals(volta, ReservasSagas.idReservaDaMensagem(mensagem, "idReservaVooVolta"));
+        reservasSagas.executar(new MensagemSaga("voo-volta", campos));
+
+        verify(servicoExterno).confirmar(volta.getIdExterno());
+        verify(servicoExterno, never()).confirmar(ida.getIdExterno());
     }
 
     @Test
-    void idReservaAusenteNaMensagemLanca() {
-        assertThrows(IllegalArgumentException.class,
-            () -> ReservasSagas.idReservaDaMensagem(Map.of("idReservaHotel", UUID.randomUUID().toString()), "idReservaVooIda"));
+    void filaSemCampoidLanca() {
+        assertThrows(IllegalStateException.class,
+            () -> reservasSagas.executar(new MensagemSaga("hotel", Map.of("tipo", Messaging.EXECUTE))));
     }
 
 }

@@ -2,6 +2,8 @@ package com.derso.arquitetura.sagas;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -13,6 +15,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 @Component
 public class Messaging {
+
+    private static final Logger log = LoggerFactory.getLogger(Messaging.class);
 
     public static final String ERRORS_EXCHANGE = "errors_exchange";
     public static final String ERRORS_ROUTING_KEY = "errors";
@@ -111,7 +115,7 @@ public class Messaging {
                 nomeConsumidor,
                 callback,
                 tagCancelada -> {
-                    System.out.println(tagCancelada + " sendo cancelado pelo broker");
+                    log.warn("Consumidor {} cancelado pelo broker", tagCancelada);
                 }
         );
         consumerTags.add(consumerTag);
@@ -126,8 +130,7 @@ public class Messaging {
             }
             consumerTags.clear();
         } catch (IOException e) {
-            System.err.println("ERRO AO FECHAR CANAL:");
-            e.printStackTrace();
+            log.error("Erro ao parar o consumo", e);
         }
     }
 
