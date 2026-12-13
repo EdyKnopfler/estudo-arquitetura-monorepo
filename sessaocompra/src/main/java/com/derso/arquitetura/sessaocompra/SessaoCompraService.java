@@ -122,7 +122,7 @@ public class SessaoCompraService {
     }
 
     // Mesmo formato do laço de PagamentoService — docs/state-handling.md#laço-de-decisão
-    enum PassoPagamento { INICIAR, PEDIR_PAGAMENTO, INCOMPLETA, ENCERRADA }
+    enum PassoPagamento { INICIAR, PEDIR_PAGAMENTO, JA_PAGO, JA_RESERVADA, INCOMPLETA, ENCERRADA }
 
     // Só INICIAR muda o estado e volta pro laço; o resto encerra a chamada
     private static final int MAX_PASSOS_PAGAMENTO = 3;
@@ -141,6 +141,13 @@ public class SessaoCompraService {
                 case PEDIR_PAGAMENTO -> {
                     return pedirPagamento(sessao);
                 }
+                // Já está lá (ou além): responde a etapa atual, não é erro — docs/state-driven-endpoints.md
+                case JA_PAGO -> {
+                    return new IniciarPagamentoResponse(EtapaCompra.JA_PAGO, null, null);
+                }
+                case JA_RESERVADA -> {
+                    return new IniciarPagamentoResponse(EtapaCompra.VIAGEM_RESERVADA, null, null);
+                }
                 case INCOMPLETA -> throw new BusinessException("Sessão de compra incompleta: faltam reservas de hotel e/ou voo");
                 case ENCERRADA -> throw new BusinessException("Sessão de compra não está mais aceitando alterações: " + sessao.getStatus());
             }
@@ -154,7 +161,9 @@ public class SessaoCompraService {
             case INICIADA -> temTodasAsReservas ? PassoPagamento.INICIAR : PassoPagamento.INCOMPLETA;
             // Já iniciado: repete o PUT
             case CRIANDO_PAGAMENTO, EFETUANDO_PAGAMENTO, PAGAMENTO_RECUSADO -> PassoPagamento.PEDIR_PAGAMENTO;
-            case PAGAMENTO_EFETUADO, VIAGEM_RESERVADA, ERRO, CANCELANDO, CANCELADA, FALHA_CANCELAMENTO -> PassoPagamento.ENCERRADA;
+            case PAGAMENTO_EFETUADO -> PassoPagamento.JA_PAGO;
+            case VIAGEM_RESERVADA -> PassoPagamento.JA_RESERVADA;
+            case ERRO, CANCELANDO, CANCELADA, FALHA_CANCELAMENTO -> PassoPagamento.ENCERRADA;
         };
     }
 

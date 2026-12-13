@@ -301,6 +301,33 @@ class SessaoCompraFluxoTest {
         assertEquals("CANCELADA", linha(sessao).get("status"));
     }
 
+    // F5 depois do webhook: já está lá, responde a etapa sem pedir pagamento de novo
+    @Test
+    void avancarComSessaoPagaRespondeJaPago() throws Exception {
+        UUID cliente = UUID.randomUUID();
+        UUID sessao = sessaoPaga(cliente);
+
+        putComoCliente(sessao, "/iniciando-pagamento", cliente)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.etapa").value("JA_PAGO"));
+
+        verify(pagamentoInternoClient, times(1)).criar(any(), any(), any(), any());
+        assertEquals("PAGAMENTO_EFETUADO", linha(sessao).get("status"));
+    }
+
+    @Test
+    void avancarComViagemReservadaRespondeAEtapa() throws Exception {
+        UUID cliente = UUID.randomUUID();
+        UUID sessao = sessaoPaga(cliente);
+        assertTrue(servico.viagemReservada(sessao));
+
+        putComoCliente(sessao, "/iniciando-pagamento", cliente)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.etapa").value("VIAGEM_RESERVADA"));
+
+        verify(pagamentoInternoClient, times(1)).criar(any(), any(), any(), any());
+    }
+
     @Test
     void fimDaSagaComSucessoFechaAViagem() throws Exception {
         UUID sessao = sessaoPaga(UUID.randomUUID());

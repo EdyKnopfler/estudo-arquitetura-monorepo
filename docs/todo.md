@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T21:58:31Z
+  at: 2026-12-13T22:04:02Z
 ---
 # Pendências
 
@@ -50,6 +50,8 @@ Como `sessaocompra` se conecta com os módulos abaixo (pré-reserva, pagamento, 
       * [X] (sessaocompra) faltam pré-reservas → complete o pedido antes de continuar
       * [X] (sessaocompra) sessão já cancelada pelo timeout → falha, inicie outra sessão
       * [X] (sessaocompra) sessão em `PAGAMENTO_RECUSADO` → repete o `PUT` e volta pra `EFETUANDO_PAGAMENTO`
+      * [X] (sessaocompra) sessão já paga → `JA_PAGO`, sem pedir pagamento de novo
+      * [X] (sessaocompra) viagem já reservada → etapa `VIAGEM_RESERVADA`
   * [ ] **voltar ao pedido** (cancelar o pagamento corrente → sessão `INICIADA`), orientado a estado ([diretriz](state-driven-endpoints.md), [desenho](purchase-flow-design.md#cancelamento-e-prazo--gateway-como-juiz)): endpoint em `sessaocompra` e em `pagamento-interno`; reinicia o prazo de `INICIADA`, limitado ao teto ([Dois timeouts](purchase-flow-design.md#dois-timeouts)); o avanço seguinte abre tentativa nova com os ids de reserva atuais
     * casos, um por vez:
       * [ ] (interno) link criado → cancela no externo

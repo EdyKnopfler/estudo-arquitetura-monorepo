@@ -28,9 +28,19 @@ class SessaoCompraServiceDecisaoTest {
         assertEquals(PassoPagamento.PEDIR_PAGAMENTO, SessaoCompraService.decidirPagamento(status, true));
     }
 
+    @Test
+    void pagaRespondeJaPago() {
+        assertEquals(PassoPagamento.JA_PAGO, SessaoCompraService.decidirPagamento(SessaoCompraStatus.PAGAMENTO_EFETUADO, true));
+    }
+
+    @Test
+    void viagemReservadaRespondeAEtapa() {
+        assertEquals(PassoPagamento.JA_RESERVADA, SessaoCompraService.decidirPagamento(SessaoCompraStatus.VIAGEM_RESERVADA, true));
+    }
+
     @ParameterizedTest
-    @EnumSource(names = { "PAGAMENTO_EFETUADO", "VIAGEM_RESERVADA", "ERRO", "CANCELANDO", "CANCELADA", "FALHA_CANCELAMENTO" })
-    void depoisDoPagamentoOuDoCancelamentoEstaEncerrada(SessaoCompraStatus status) {
+    @EnumSource(names = { "ERRO", "CANCELANDO", "CANCELADA", "FALHA_CANCELAMENTO" })
+    void canceladaOuComErroEstaEncerrada(SessaoCompraStatus status) {
         assertEquals(PassoPagamento.ENCERRADA, SessaoCompraService.decidirPagamento(status, true));
     }
 

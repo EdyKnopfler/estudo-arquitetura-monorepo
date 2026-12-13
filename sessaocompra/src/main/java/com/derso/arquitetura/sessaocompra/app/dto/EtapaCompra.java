@@ -5,5 +5,6 @@ public enum EtapaCompra {
     PAGAR,
     JA_PAGO,
     // pagamento-interno ainda está criando o link: repetir depois
-    AGUARDAR
+    AGUARDAR,
+    VIAGEM_RESERVADA
 }
