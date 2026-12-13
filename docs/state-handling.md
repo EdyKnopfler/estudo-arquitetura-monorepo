@@ -3,18 +3,17 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T19:44:21Z
+  at: 2026-12-13T21:00:16Z
 ---
 # Tratamento de estado no código
 
-Desenho de como os serviços internos conciliam estado — a forma no código da [diretriz de endpoints orientados a estado](state-driven-endpoints.md). Ainda não implementado: pendências em [todo.md](todo.md#refactor-do-tratamento-de-estado).
+Desenho de como os serviços internos conciliam estado — a forma no código da [diretriz de endpoints orientados a estado](state-driven-endpoints.md). Em implementação: pendências em [todo.md](todo.md#refactor-do-tratamento-de-estado).
 
 ## Transições: declaradas no enum, guardadas no SQL
 
-- cada status declara de quais vem (ex.: `PAGAMENTO_EFETUADO` ← `EFETUANDO_PAGAMENTO`, `PAGAMENTO_RECUSADO`)
-- a query recebe as origens como parâmetro: `UPDATE … WHERE id = :id AND status IN :origens`
-  - transição que mexe em outros campos (ex.: escolher hotel/voo, voltar ao pedido, iniciar pagamento) mantém a query própria, com as origens vindas do enum
-  - lotes do job de timeout (`FOR UPDATE SKIP LOCKED`) ficam como estão
+- uma transição por operação, com origens e destino, num enum por módulo (ex.: [sessão](../sessaocompra/src/main/java/com/derso/arquitetura/sessaocompra/entity/TransicaoSessaoCompra.java)); o UPDATE condicional recebe as origens como parâmetro
+- por operação, não "cada status declara de quais vem": o mesmo destino é alcançado por operações com guardas diferentes
+  - ex.: em `pagamento-interno`, renovar (só de `AGUARDANDO_PAGAMENTO`) e reabrir após estorno (só de `PAGO`) levam a `CRIANDO` — juntar as origens deixaria a renovação apagar uma linha paga
 - por quê: o UPDATE condicional é compare-and-set — a concorrência fica com o banco, sem lock externo; o enum dá a tabela "de X pra Y" num lugar só, testável sem banco
 - descartados:
   - `@Version` (optimistic locking do JPA): troca o "0 linhas → relê" por exceção + retentativa, duas idas ao banco, mexe em tudo
@@ -59,4 +58,4 @@ Endpoint chamado por outro serviço responde o desfecho no corpo, e o cliente de
   - ambíguo: fica pendente, o job retenta
 - por quê: 5xx genérico não separa "estado não permite" de falha passageira — o job de pendências retentaria pra sempre
 
-`marcarStatusCancelamento`: só o job de timeout mexe em `CANCELANDO` — 0 linhas é sempre imprevisto (log de erro).
+Conclusão do cancelamento (job de timeout): só o job mexe em `CANCELANDO` — 0 linhas é sempre imprevisto (log de erro).

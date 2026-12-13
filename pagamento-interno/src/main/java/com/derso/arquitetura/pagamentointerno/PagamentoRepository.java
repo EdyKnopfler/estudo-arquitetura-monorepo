@@ -1,8 +1,11 @@
 package com.derso.arquitetura.pagamentointerno;
 
+import static com.derso.arquitetura.pagamentointerno.entity.TransicaoPagamento.*;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,6 +15,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.derso.arquitetura.pagamentointerno.entity.Pagamento;
+import com.derso.arquitetura.pagamentointerno.entity.StatusPagamento;
 
 public interface PagamentoRepository extends JpaRepository<Pagamento, UUID> {
 
@@ -37,27 +41,34 @@ public interface PagamentoRepository extends JpaRepository<Pagamento, UUID> {
         @Param("chave") UUID chave
     );
 
-    // Guardas por chave: chamada concorrente que já trocou de tentativa não é sobrescrita
+    // Guardas por chave: chamada concorrente que já trocou de tentativa não é sobrescrita.
+    // Status de origem/destino de cada operação: TransicaoPagamento — docs/state-handling.md
     @Modifying
     @Query("""
         UPDATE Pagamento p
         SET
-            p.status = 'AGUARDANDO_PAGAMENTO',
+            p.status = :destino,
             p.idExterno = :idExterno,
             p.urlPagamento = :urlPagamento,
             p.vencimento = :vencimento,
             p.tentativaEm = null
         WHERE p.id = :id
             AND p.chaveIdempotencia = :chave
-            AND p.status = 'CRIANDO'
+            AND p.status IN :origens
     """)
     int registrarUrl(
         @Param("id") UUID id,
         @Param("chave") UUID chave,
         @Param("idExterno") UUID idExterno,
         @Param("urlPagamento") String urlPagamento,
-        @Param("vencimento") Instant vencimento
+        @Param("vencimento") Instant vencimento,
+        @Param("origens") Set<StatusPagamento> origens,
+        @Param("destino") StatusPagamento destino
     );
+
+    default int registrarUrl(UUID id, UUID chave, UUID idExterno, String urlPagamento, Instant vencimento) {
+        return registrarUrl(id, chave, idExterno, urlPagamento, vencimento, REGISTRAR_URL.origens(), REGISTRAR_URL.destino());
+    }
 
     @Modifying
     @Query("""
@@ -67,9 +78,18 @@ public interface PagamentoRepository extends JpaRepository<Pagamento, UUID> {
             p.tentativaEm = null
         WHERE p.id = :id
             AND p.chaveIdempotencia = :chaveAtual
-            AND p.status = 'CRIANDO'
+            AND p.status IN :origens
     """)
-    int trocarChave(@Param("id") UUID id, @Param("chaveAtual") UUID chaveAtual, @Param("novaChave") UUID novaChave);
+    int trocarChave(
+        @Param("id") UUID id,
+        @Param("chaveAtual") UUID chaveAtual,
+        @Param("novaChave") UUID novaChave,
+        @Param("origens") Set<StatusPagamento> origens
+    );
+
+    default int trocarChave(UUID id, UUID chaveAtual, UUID novaChave) {
+        return trocarChave(id, chaveAtual, novaChave, TROCAR_CHAVE.origens());
+    }
 
     // Uma chamada ao gateway por vez: ocupa se não há outra em voo dentro da janela
     @Modifying
@@ -78,15 +98,20 @@ public interface PagamentoRepository extends JpaRepository<Pagamento, UUID> {
         SET p.tentativaEm = :agora
         WHERE p.id = :id
             AND p.chaveIdempotencia = :chave
-            AND p.status = 'CRIANDO'
+            AND p.status IN :origens
             AND (p.tentativaEm IS NULL OR p.tentativaEm < :limite)
     """)
     int ocuparTentativa(
         @Param("id") UUID id,
         @Param("chave") UUID chave,
         @Param("agora") Instant agora,
-        @Param("limite") Instant limite
+        @Param("limite") Instant limite,
+        @Param("origens") Set<StatusPagamento> origens
     );
+
+    default int ocuparTentativa(UUID id, UUID chave, Instant agora, Instant limite) {
+        return ocuparTentativa(id, chave, agora, limite, OCUPAR_TENTATIVA.origens());
+    }
 
     @Modifying
     @Query("""
@@ -94,35 +119,26 @@ public interface PagamentoRepository extends JpaRepository<Pagamento, UUID> {
         SET p.tentativaEm = null
         WHERE p.id = :id
             AND p.chaveIdempotencia = :chave
-            AND p.status = 'CRIANDO'
+            AND p.status IN :origens
     """)
-    int liberarTentativa(@Param("id") UUID id, @Param("chave") UUID chave);
+    int liberarTentativa(
+        @Param("id") UUID id,
+        @Param("chave") UUID chave,
+        @Param("origens") Set<StatusPagamento> origens
+    );
 
-    // Só depois de cancelada/vencida no gateway. Guarda por id_externo: renovação concorrente troca uma vez só
-    @Modifying
-    @Query("""
-        UPDATE Pagamento p
-        SET
-            p.status = 'CRIANDO',
-            p.chaveIdempotencia = :novaChave,
-            p.idExterno = null,
-            p.urlPagamento = null,
-            p.vencimento = null,
-            p.tentativaEm = null
-        WHERE p.id = :id
-            AND p.idExterno = :idExterno
-            AND p.status = 'AGUARDANDO_PAGAMENTO'
-    """)
-    int renovarTentativa(@Param("id") UUID id, @Param("idExterno") UUID idExterno, @Param("novaChave") UUID novaChave);
+    default int liberarTentativa(UUID id, UUID chave) {
+        return liberarTentativa(id, chave, LIBERAR_TENTATIVA.origens());
+    }
 
-    // Estorno confirmado no gateway: a sessão volta pro pedido, então a linha volta pra tentativa nova
-    // (mesmo efeito de renovarTentativa) — ESTORNADO só existe lá, no registro do gateway
+    // Volta a linha pra tentativa nova (chave nova, sem transação no gateway). Guarda por id_externo:
+    // renovação concorrente troca uma vez só. Usada por RENOVAR_TENTATIVA e REABRIR_APOS_ESTORNO.
     @Modifying
     @Transactional
     @Query("""
         UPDATE Pagamento p
         SET
-            p.status = 'CRIANDO',
+            p.status = :destino,
             p.chaveIdempotencia = :novaChave,
             p.idExterno = null,
             p.urlPagamento = null,
@@ -130,24 +146,51 @@ public interface PagamentoRepository extends JpaRepository<Pagamento, UUID> {
             p.tentativaEm = null
         WHERE p.id = :id
             AND p.idExterno = :idExterno
-            AND p.status = 'PAGO'
+            AND p.status IN :origens
     """)
-    int reabrirAposEstorno(@Param("id") UUID id, @Param("idExterno") UUID idExterno, @Param("novaChave") UUID novaChave);
+    int abrirTentativaNova(
+        @Param("id") UUID id,
+        @Param("idExterno") UUID idExterno,
+        @Param("novaChave") UUID novaChave,
+        @Param("origens") Set<StatusPagamento> origens,
+        @Param("destino") StatusPagamento destino
+    );
+
+    // Só depois de cancelada/vencida no gateway
+    default int renovarTentativa(UUID id, UUID idExterno, UUID novaChave) {
+        return abrirTentativaNova(id, idExterno, novaChave, RENOVAR_TENTATIVA.origens(), RENOVAR_TENTATIVA.destino());
+    }
+
+    // Estorno confirmado no gateway: a sessão volta pro pedido, então a linha volta pra tentativa nova
+    // — ESTORNADO só existe lá, no registro do gateway
+    default int reabrirAposEstorno(UUID id, UUID idExterno, UUID novaChave) {
+        return abrirTentativaNova(id, idExterno, novaChave, REABRIR_APOS_ESTORNO.origens(), REABRIR_APOS_ESTORNO.destino());
+    }
 
     // Webhook pago: grava as intenções já ocupadas por ele. Sem linha afetada, webhook repetido
     @Modifying
     @Query("""
         UPDATE Pagamento p
         SET
-            p.status = 'PAGO',
+            p.status = :destino,
             p.sessaoPendente = true,
             p.filaPendente = true,
             p.intencoesOcupadasEm = :agora
         WHERE p.id = :id
             AND p.idExterno = :idExterno
-            AND p.status = 'AGUARDANDO_PAGAMENTO'
+            AND p.status IN :origens
     """)
-    int registrarPago(@Param("id") UUID id, @Param("idExterno") UUID idExterno, @Param("agora") Instant agora);
+    int registrarPago(
+        @Param("id") UUID id,
+        @Param("idExterno") UUID idExterno,
+        @Param("agora") Instant agora,
+        @Param("origens") Set<StatusPagamento> origens,
+        @Param("destino") StatusPagamento destino
+    );
+
+    default int registrarPago(UUID id, UUID idExterno, Instant agora) {
+        return registrarPago(id, idExterno, agora, REGISTRAR_PAGO.origens(), REGISTRAR_PAGO.destino());
+    }
 
     // Mesmo lease de ocuparTentativa: só uma execução das intenções por vez
     @Modifying

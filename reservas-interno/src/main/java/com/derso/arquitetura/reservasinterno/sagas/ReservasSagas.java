@@ -13,6 +13,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import com.derso.arquitetura.reservasinterno.ReservasExternoService;
 import com.derso.arquitetura.reservasinterno.ReservasRepository;
 import com.derso.arquitetura.reservasinterno.entity.Reserva;
+import com.derso.arquitetura.reservasinterno.entity.TransicaoReserva;
 import com.derso.arquitetura.sagas.Encaminhamento;
 import com.derso.arquitetura.sagas.Messaging;
 import com.derso.arquitetura.sagas.ResultadoHandler;
@@ -83,7 +84,7 @@ public class ReservasSagas implements SmartLifecycle {
             servicoExterno.confirmar(reserva.getIdExterno());
             System.out.println("[" + fila + "] confirmado — rastreio=" + rastreio);
 
-            repositorio.marcarReservada(reserva.getId());
+            repositorio.transicionar(reserva.getId(), TransicaoReserva.CONFIRMAR);
             return ResultadoHandler.ack(Encaminhamento.PARA_FRENTE);
         } catch (HttpClientErrorException.NotFound e) {
             // falha de negócio: guarda WHERE confirmado=false do reservas-externo rejeitou — reserva não existe
@@ -108,11 +109,11 @@ public class ReservasSagas implements SmartLifecycle {
         try {
             servicoExterno.desconfirmar(reserva.getIdExterno());
             System.out.println("[" + fila + "] revertido pra pré-reserva — rastreio=" + rastreio);
-            repositorio.marcarPreReservada(reserva.getId());
+            repositorio.transicionar(reserva.getId(), TransicaoReserva.REVERTER);
         } catch (HttpClientErrorException.NotFound e) {
             // lá já não está confirmada (ex.: DESFACA repetido) — o externo é a fonte da verdade
             System.out.println("[" + fila + "] já não estava confirmada no externo — rastreio=" + rastreio);
-            repositorio.marcarPreReservada(reserva.getId());
+            repositorio.transicionar(reserva.getId(), TransicaoReserva.REVERTER);
         } catch (Exception e) {
             // TODO falha ambígua: confirmada não tem TTL lá, pode ficar presa — robustez em docs/todo.md
             System.err.println("[" + fila + "] falha ao reverter, seguindo — rastreio=" + rastreio + " — " + e.getMessage());

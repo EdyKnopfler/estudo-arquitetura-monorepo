@@ -1,5 +1,7 @@
 package com.derso.arquitetura.sessaocompra;
 
+import static com.derso.arquitetura.sessaocompra.entity.TransicaoSessaoCompra.*;
+
 import java.time.Instant;
 import java.util.UUID;
 
@@ -14,7 +16,6 @@ import com.derso.arquitetura.sessaocompra.app.dto.EtapaCompra;
 import com.derso.arquitetura.sessaocompra.app.dto.IniciarPagamentoResponse;
 import com.derso.arquitetura.sessaocompra.dto.CancelamentoDTO;
 import com.derso.arquitetura.sessaocompra.entity.SessaoCompra;
-import com.derso.arquitetura.sessaocompra.entity.SessaoCompraStatus;
 import com.derso.arquitetura.sessaocompra.pagamentointerno.PagamentoInternoClient;
 import com.derso.arquitetura.sessaocompra.pagamentointerno.dto.PagamentoInternoResponse;
 import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoHotelClient;
@@ -114,7 +115,7 @@ public class SessaoCompraService {
     }
 
     private void validarSessaoAtiva(SessaoCompra sessao) {
-        if (sessao.getStatus() != SessaoCompraStatus.INICIADA) {
+        if (!ESCOLHER_ITEM.aceita(sessao.getStatus())) {
             throw new BusinessException("Sessão de compra não está mais aceitando alterações: " + sessao.getStatus());
         }
     }
@@ -160,7 +161,7 @@ public class SessaoCompraService {
             throw new IllegalStateException("Estado de pagamento não tratado para sessão " + id + ": " + pagamento.status());
         }
 
-        transactionTemplate.execute(status -> repositorio.pagamentoCriado(id));
+        transactionTemplate.execute(status -> repositorio.transicionar(id, CONFIRMAR_CRIACAO_PAGAMENTO));
         return new IniciarPagamentoResponse(EtapaCompra.PAGAR, pagamento.urlPagamento(), pagamento.vencimento());
     }
 
@@ -177,27 +178,27 @@ public class SessaoCompraService {
             if (sessao.idReservaVooVolta() != null) {
                 reservasInternoVooClient.cancelar(sessao.idReservaVooVolta());
             }
-            repositorio.marcarStatusCancelamento(sessao.id(), SessaoCompraStatus.CANCELADA);
+            repositorio.transicionar(sessao.id(), CONCLUIR_CANCELAMENTO);
         } catch (Exception e) {
             log.warn("Falha ao desfazer pré-reservas da sessão expirada {}", sessao.id(), e);
-            repositorio.marcarStatusCancelamento(sessao.id(), SessaoCompraStatus.FALHA_CANCELAMENTO);
+            repositorio.transicionar(sessao.id(), FALHAR_CANCELAMENTO);
         }
     }
 
     // TODO sessão já fora de EFETUANDO_PAGAMENTO/PAGAMENTO_RECUSADO (confirmação tardia): estornar — docs/todo.md
     @Transactional
     public void pagamentoEfetuado(UUID id) {
-        repositorio.pagamentoEfetuado(id);
+        repositorio.transicionar(id, EFETUAR_PAGAMENTO);
     }
 
     @Transactional
     public void pagamentoRecusado(UUID id) {
-        repositorio.pagamentoRecusado(id);
+        repositorio.transicionar(id, RECUSAR_PAGAMENTO);
     }
 
     // Pontas da SAGA (papel sagas). false = sessão fora do estado esperado, caso ainda não tratado
     public boolean viagemReservada(UUID id) {
-        return repositorio.viagemReservada(id) == 1;
+        return repositorio.transicionar(id, RESERVAR_VIAGEM) == 1;
     }
 
     public boolean voltarAoPedido(UUID id) {

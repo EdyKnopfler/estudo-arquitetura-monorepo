@@ -32,8 +32,7 @@ public class TimeoutTask {
     public void processaTimeouts() {
         // INICIADA tem prazo próprio (reinicia ao voltar pro pedido); o resto conta do início
         processa(() -> repositorio.marcarIniciadasVencidasComoCancelando(TAMANHO_LOTE, Instant.now()));
-        processa(() -> repositorio.marcarLoteComoCancelando(
-            List.of("CRIANDO_PAGAMENTO", "EFETUANDO_PAGAMENTO", "PAGAMENTO_RECUSADO"),
+        processa(() -> repositorio.marcarLargadasComoCancelando(
             TAMANHO_LOTE,
             Instant.now().minus(SessaoCompra.TOLERANCIA_LIMPEZA)
         ));

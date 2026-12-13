@@ -21,6 +21,7 @@ import org.springframework.web.client.HttpServerErrorException;
 import com.derso.arquitetura.reservasinterno.ReservasExternoService;
 import com.derso.arquitetura.reservasinterno.ReservasRepository;
 import com.derso.arquitetura.reservasinterno.entity.Reserva;
+import com.derso.arquitetura.reservasinterno.entity.TransicaoReserva;
 import com.derso.arquitetura.sagas.Encaminhamento;
 import com.derso.arquitetura.sagas.Messaging;
 import com.derso.arquitetura.sagas.ResultadoHandler;
@@ -45,7 +46,7 @@ class ReservasSagasTest {
         ResultadoHandler resultado = reservasSagas.confirmar(reserva, "hotel", "rastreio-1");
 
         verify(servicoExterno).confirmar(idExterno);
-        verify(repositorio).marcarReservada(reserva.getId());
+        verify(repositorio).transicionar(reserva.getId(), TransicaoReserva.CONFIRMAR);
         assertEquals(RetornoBroker.ACK, resultado.retornoBroker());
         assertEquals(Encaminhamento.PARA_FRENTE, resultado.encaminhamento());
     }
@@ -99,7 +100,7 @@ class ReservasSagasTest {
         ResultadoHandler resultado = reservasSagas.reverter(reserva, "hotel", "rastreio-5");
 
         verify(servicoExterno).desconfirmar(idExterno);
-        verify(repositorio).marcarPreReservada(reserva.getId());
+        verify(repositorio).transicionar(reserva.getId(), TransicaoReserva.REVERTER);
         assertEquals(RetornoBroker.ACK, resultado.retornoBroker());
         assertEquals(Encaminhamento.PARA_TRAS, resultado.encaminhamento());
     }
@@ -112,7 +113,7 @@ class ReservasSagasTest {
 
         ResultadoHandler resultado = reservasSagas.reverter(reserva, "hotel", "rastreio-6");
 
-        verify(repositorio).marcarPreReservada(reserva.getId());
+        verify(repositorio).transicionar(reserva.getId(), TransicaoReserva.REVERTER);
         assertEquals(Encaminhamento.PARA_TRAS, resultado.encaminhamento());
     }
 
@@ -124,7 +125,7 @@ class ReservasSagasTest {
 
         ResultadoHandler resultado = reservasSagas.reverter(reserva, "hotel", "rastreio-7");
 
-        verify(repositorio, never()).marcarPreReservada(any());
+        verify(repositorio, never()).transicionar(any(), any(TransicaoReserva.class));
         assertEquals(RetornoBroker.ACK, resultado.retornoBroker());
         assertEquals(Encaminhamento.PARA_TRAS, resultado.encaminhamento());
     }

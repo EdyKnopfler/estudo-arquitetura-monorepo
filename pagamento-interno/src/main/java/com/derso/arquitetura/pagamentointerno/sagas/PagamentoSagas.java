@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 import com.derso.arquitetura.pagamentointerno.PagamentoExternoService;
 import com.derso.arquitetura.pagamentointerno.PagamentoRepository;
 import com.derso.arquitetura.pagamentointerno.entity.Pagamento;
-import com.derso.arquitetura.pagamentointerno.entity.StatusPagamento;
+import com.derso.arquitetura.pagamentointerno.entity.TransicaoPagamento;
 import com.derso.arquitetura.sagas.Encaminhamento;
 import com.derso.arquitetura.sagas.Messaging;
 import com.derso.arquitetura.sagas.ResultadoHandler;
@@ -87,7 +87,7 @@ public class PagamentoSagas implements SmartLifecycle {
     // package-private pra testar direto, sem passar pela mensagem/repositório (mesmo padrão de ReservasSagas)
     ResultadoHandler reverter(Pagamento pagamento, Object rastreio) {
         // Fora de PAGO: já revertido (DESFACA repetido) — nada a estornar
-        if (pagamento.getStatus() != StatusPagamento.PAGO) {
+        if (!TransicaoPagamento.REABRIR_APOS_ESTORNO.aceita(pagamento.getStatus())) {
             System.out.println("[pagamento] já revertido (" + pagamento.getStatus() + "), seguindo — rastreio=" + rastreio);
             return ResultadoHandler.ack(Encaminhamento.PARA_TRAS);
         }
