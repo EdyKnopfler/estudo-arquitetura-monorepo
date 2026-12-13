@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T18:10:55Z
+  at: 2026-12-13T19:44:50Z
 ---
 # Pendências
 
@@ -78,7 +78,7 @@ Como `sessaocompra` se conecta com os módulos abaixo (pré-reserva, pagamento, 
       * [X] aceita vindo de `PAGAMENTO_RECUSADO` (pago direto no gateway)
     * [X] sucesso: publica `EXECUTE` na fila `pagamento` com os ids internos ([desenho do payload](purchase-flow-design.md#payload-da-mensagem-da-saga))
     * [X] recusa: sessão vai pra `PAGAMENTO_RECUSADO` via HTTP, sem SAGA ([desenho](purchase-flow-design.md#saga-estendida--sessaocompra-como-bookend-do-anel))
-    * [ ] confirmação tardia (sessão já fora de `EFETUANDO_PAGAMENTO`/`PAGAMENTO_RECUSADO`): estornar — hoje o `PUT` não faz nada (TODO em `SessaoCompraService.pagamentoEfetuado`)
+    * [ ] confirmação tardia (sessão já fora de `EFETUANDO_PAGAMENTO`/`PAGAMENTO_RECUSADO`): estornar — hoje o `PUT` não faz nada (TODO em `SessaoCompraService.pagamentoEfetuado`); no refactor, a sessão responde o desfecho e `pagamento-interno` loga e conclui a intenção até o estorno existir ([desenho](state-handling.md#transição-que-não-pega))
   * [ ] **sagas:** eventos de confirmação e cancelamento
     * [X] recebe do anterior e passa para o próximo (filas de "entrada" e saída)
     * [X] compensação: estorna e repassa `DESFACA` até `sessaocompra` (`filaanterior: sessaocompra`, ver [saga-choreography.md](saga-choreography.md#cadeia))
@@ -182,3 +182,17 @@ Estratégia e comandos: [testing-strategy.md](testing-strategy.md). Integrados p
 
 - [ ] `Messaging.iniciarConsumo` dá ack/nack da mensagem recebida **antes** de publicar a próxima na cadeia — queda nesse intervalo perde a publicação sem redelivery (a mensagem de entrada já foi consumida). Corrigir junto com o trabalho de robustez dos handlers (mesma área).
 - [ ] Reformular `sagas-common` pra publisher confirms (`waitForConfirms`) e múltiplos channels em threads — hoje um `Channel` só, com `publicar` em `synchronized`: suficiente pra testes locais, mas publicação perdida passa em silêncio (a intenção do webhook fica marcada como feita). Inclui `ReturnListener` pro `mandatory = true`.
+
+### Refactor do tratamento de estado
+
+Desenho em [state-handling.md](state-handling.md) e [saga-choreography.md](saga-choreography.md#desenho--nó-da-cadeia-como-interface).
+
+- [ ] transições declaradas nos enums de status; as queries recebem as origens como parâmetro
+- [ ] laço com função de decisão em `PagamentoService`; `SessaoCompraService.iniciarPagamento` no mesmo formato
+- [ ] tipo fechado por operação nos clientes HTTP (externos e internos); classificação definitivo × ambíguo em `web-base`
+- [ ] webhook: status traduzido pra enum local, com `DESCONHECIDO`
+- [ ] "0 linhas" em `pagamentoEfetuado`/`pagamentoRecusado`/`marcarStatusCancelamento`: relê e decide; endpoints de serviço respondem o desfecho, `SessaoCompraClient` decide por ele
+- [ ] handlers da SAGA: interface `executar`/`desfazer`, `MensagemSaga`, registrador genérico, SLF4J com rastreio no MDC
+- [ ] `definirHotel`/`VooIda`/`VooVolta` → método único por `ItemViagem`, mesma API; as 3 queries ficam (JPQL não parametriza coluna)
+- [ ] transações, neste refactor: `@Transactional` no service; método que chama a rede usa `TransactionTemplate` só nos trechos de banco; ponto de entrada que chama o repositório direto (ex.: `TimeoutTask`, handlers da SAGA) leva `@Transactional` na query
+- [ ] testes: mocks dos clientes passam a devolver o tipo fechado; testes dos handlers reescritos sobre `executar`/`desfazer`; testes de integração dos clientes conferem o tipo fechado; novos testes da função de decisão e das transições do enum

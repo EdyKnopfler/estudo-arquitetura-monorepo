@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T18:10:55Z
+  at: 2026-12-13T19:44:22Z
 ---
 # Coreografia SAGA
 
@@ -64,3 +64,15 @@ Fiação em `sagas.*` de [application-sagas.yaml](../pagamento-interno/src/main/
 ## Extensão — sessaocompra como bookend do anel
 
 Dois nós (`confirma` depois de `voo-volta`, `reverte` antes de `pagamento`) fazem `sessaocompra` participar do mesmo anel de coreografia, reaproveitando este mecanismo em vez de um consumo de fila à parte. Detalhe em [purchase-flow-design.md](purchase-flow-design.md#saga-estendida--sessaocompra-como-bookend-do-anel), diagrama no [README](../README.md#saga-disparada-a-partir-do-webhook-de-pagamento).
+
+## Desenho — nó da cadeia como interface
+
+A implementar ([todo](todo.md#refactor-do-tratamento-de-estado)): tira dos handlers a moldura repetida (ciclo de vida, leitura da mensagem, `tipo == EXECUTE ? … : …`).
+
+- `sagas-common` oferece uma interface por nó, com `executar(mensagem)` e `desfazer(mensagem)` → `ResultadoHandler`
+- `MensagemSaga`: `tipo` como enum (`EXECUTE`/`DESFACA`), `rastreio`, `uuid(campo)` que lança se faltar
+  - o número continua no fio; a tradução é na leitura
+  - só tipa o envelope: `Map` × DTO do payload segue em aberto ([protocolo](#protocolo-de-mensagem))
+- registrador genérico: lê fila atual/anterior/próxima da config, faz o ciclo de vida (`SmartLifecycle`) e despacha — sai a cópia de cada módulo
+- logs via SLF4J, com o rastreio no MDC
+- fica em cada módulo: carregar a entidade e a regra

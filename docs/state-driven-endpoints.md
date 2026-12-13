@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T18:10:55Z
+  at: 2026-12-13T19:44:22Z
 ---
 # Endpoints orientados a estado
 
@@ -31,9 +31,12 @@ Diretriz de projeto pros endpoints que movem o fluxo de compra entre etapas. Apl
 ## Como evoluir
 
 - implementar só o caminho feliz
-- combinação de estados não tratada **falha alto** (exceção explícita, log, 5xx) — nunca default silencioso
+- caso conhecido, mesmo indesejado (ex.: sessão encerrada, já efetuado), é tratado: a resposta leva o estado e o contexto, quem chama decide
+  - mesmo tratado, loga o que se pretendia, o estado encontrado e a decisão — dá pra rastrear por que uma operação não ocorreu como pretendido
+- combinação de estados não prevista **falha alto** (exceção explícita + log de erro) — nunca default silencioso; a exceção serve pra revelar o buraco, não pra responder caso conhecido
 - caso fora da curva entra quando aparece, um por vez, como item no todo do endpoint
 - não desenhar todos os casos antes de implementar
+- forma no código: [state-handling.md](state-handling.md)
 
 ## Por quê
 

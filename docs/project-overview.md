@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T18:59:05Z
+  at: 2026-12-13T19:44:23Z
 ---
 # Visão geral do projeto
 
@@ -24,7 +24,7 @@ Java 25 (virtual threads), Spring Boot, Maven multi-módulo (8 módulos + parent
 - **Database por bounded context**, compartilhado pelas instâncias `web` e `sagas` do mesmo domínio (são a mesma unidade lógica de negócio, só split por entrypoint/escala).
 - **Duas identidades de autenticação**: JWT para cliente final, client-id/secret por par de serviços internos. Detalhe e limitações conhecidas: [security-and-auth.md](security-and-auth.md).
 - **Reconciliação a favor da venda.** O estado interno é presumido; a fonte da verdade são os `-externo`. Conflito de status se resolve consultando lá, e se lá o negócio fechou, seguimos daí em vez de cancelar. Simuladores ficam simples; resiliência é do nosso lado. Critério e exemplos: [reconciliation.md](reconciliation.md).
-- **Endpoints orientados a estado.** Quem chama manda a intenção ("avançar", "voltar ao pedido"), quem recebe decide a ação pelo estado atual dos dois lados e responde a etapa. Implementa o caminho feliz; caso não tratado falha alto e entra depois, um por vez. Diretriz: [state-driven-endpoints.md](state-driven-endpoints.md).
+- **Endpoints orientados a estado.** Quem chama manda a intenção ("avançar", "voltar ao pedido"), quem recebe decide a ação pelo estado atual dos dois lados e responde a etapa. Implementa o caminho feliz; caso conhecido é tratado e respondido com o estado, caso imprevisto falha alto e entra depois, um por vez. Diretriz: [state-driven-endpoints.md](state-driven-endpoints.md); forma no código: [state-handling.md](state-handling.md).
 - **Chaos engineering nos simuladores `-externo`**: falha e latência aleatórias propositais (`CHANCE_FALHA`), para exercitar os caminhos de compensação da SAGA.
 
 ## Pendências

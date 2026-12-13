@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T18:27:25Z
+  at: 2026-12-13T19:45:03Z
 ---
 # A decidir
 
@@ -17,6 +17,10 @@ Decisões em aberto. O que já está decidido e falta implementar fica em [todo.
 * [ ] a considerar na reversão: tirar da sessão as reservas que falharam (a reserva em si já marca a falha — [desenho](purchase-flow-design.md#saga-estendida--sessaocompra-como-bookend-do-anel)) e notificar o usuário, que decide se volta pra tentar outras opções
 * [ ] fim da SAGA com a sessão fora de `PAGAMENTO_EFETUADO` (ex.: o `PUT` da sessão ainda com o job de pendências) — provisório: fila de erros, sem encaminhar
   * inclui o `DESFACA` de volta quando `sessaocompra` falha ao confirmar — hoje a fila `sessaocompra` não tem anterior (exceção no `DESFACA` faria loop)
+
+### Sessão de compra — escolha de hotel/voo
+
+* [ ] pré-reserva órfã: criada no externo, fica sem dono se a sessão sai de `INICIADA` entre a checagem e o UPDATE
 
 ### Pagamentos
 
@@ -32,6 +36,10 @@ Decisões em aberto. O que já está decidido e falta implementar fica em [todo.
 ### Contrato da mensagem da SAGA
 
 - [ ] contrato da mensagem: `Map` genérico × DTO da fila — [protocolo](saga-choreography.md#protocolo-de-mensagem)
+
+### Rastreio
+
+- [ ] rastreio também nas chamadas HTTP entre serviços (ex.: header), pra correlacionar os logs dos dois lados com o MDC — [desenho dos logs](saga-choreography.md#desenho--nó-da-cadeia-como-interface)
 
 ### Erros catastróficos
 
@@ -61,6 +69,7 @@ Desenho decidido em [dlq-and-reprocessing.md](dlq-and-reprocessing.md).
 ### Testes
 
 - [ ] RabbitMQ de teste é um container só (reuse) pra `reservas-interno` e `pagamento-interno` — com consumidor real, filas de contextos diferentes podem se misturar; avaliar isolar (vhost por módulo)
+- [ ] simular os serviços vizinhos no nível HTTP (ex.: WireMock) em vez de mockar o client — o teste deixa de sentir mudança no retorno do client
 
 ### Docs no ai-memory
 
