@@ -1,3 +1,10 @@
+---
+tier: semantic
+type: Note
+generated:
+  by: process:ai-memory/3.7.5
+  at: 2026-12-13T18:10:55Z
+---
 # Endpoints orientados a estado
 
 Diretriz de projeto pros endpoints que movem o fluxo de compra entre etapas. Aplica o [critério de reconciliação](reconciliation.md) na forma de cada endpoint.

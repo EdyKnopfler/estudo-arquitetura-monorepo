@@ -1,3 +1,10 @@
+---
+tier: semantic
+type: Note
+generated:
+  by: process:ai-memory/3.7.5
+  at: 2026-12-13T18:10:55Z
+---
 # DLQ e reprocessamento — desenho
 
 Ainda não implementado: este doc é a fonte do desenho até virar código. Pendências em [todo.md](todo.md#dlq-e-reprocessamento), decisões em aberto em [to-decide.md](to-decide.md#dlq-e-reprocessamento). Mecânica atual do consumo/nack em [saga-choreography.md](saga-choreography.md).

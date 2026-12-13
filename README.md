@@ -5,7 +5,7 @@ Testando arquitetura para sistema (simplificado) de Agência de Viagens, simulan
 ---
 
 ### 📌 **Análise de Arquitetura**
-Confira o resumo das decisões arquiteturais em [CLAUDE.md](./CLAUDE.md) e o detalhamento por tópico em [docs/](./docs/README.md).
+Confira a visão geral do projeto e o resumo das decisões arquiteturais em [docs/project-overview.md](./docs/project-overview.md) e o detalhamento por tópico em [docs/](./docs/README.md).
 
 ---
 

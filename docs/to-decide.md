@@ -1,3 +1,10 @@
+---
+tier: semantic
+type: Note
+generated:
+  by: process:ai-memory/3.7.5
+  at: 2026-12-13T18:27:25Z
+---
 # A decidir
 
 Decisões em aberto. O que já está decidido e falta implementar fica em [todo.md](todo.md).
@@ -54,6 +61,12 @@ Desenho decidido em [dlq-and-reprocessing.md](dlq-and-reprocessing.md).
 ### Testes
 
 - [ ] RabbitMQ de teste é um container só (reuse) pra `reservas-interno` e `pagamento-interno` — com consumidor real, filas de contextos diferentes podem se misturar; avaliar isolar (vhost por módulo)
+
+### Docs no ai-memory
+
+Fluxo em [CLAUDE.md](../CLAUDE.md#escrita-código-e-docs).
+
+- [ ] no meio da sessão, `docs/` fica atrás do ai-memory — `/contexto` e o lint leem `docs/`
 
 ### Pontos a revisitar (não são bugs)
 

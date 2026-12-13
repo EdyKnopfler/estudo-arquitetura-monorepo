@@ -1,3 +1,10 @@
+---
+tier: semantic
+type: Note
+generated:
+  by: process:ai-memory/3.7.5
+  at: 2026-12-13T18:18:59Z
+---
 # Reconciliação de estado
 
 Critério que orienta as decisões de fluxo entre os serviços internos e os `-externo`.

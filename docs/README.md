@@ -1,7 +1,15 @@
+---
+tier: semantic
+type: Note
+generated:
+  by: process:ai-memory/3.7.5
+  at: 2026-12-13T18:59:11Z
+---
 # Índice de documentação
 
-Detalhamento por tópico. O [CLAUDE.md](../CLAUDE.md) na raiz traz o resumo executivo com links para cá — carregue cada arquivo abaixo sob demanda, conforme o que a tarefa exigir, não é necessário ler tudo de uma vez.
+Detalhamento por tópico. A [visão geral do projeto](project-overview.md) traz o resumo executivo com links para cá — carregue cada arquivo abaixo sob demanda, conforme o que a tarefa exigir, não é necessário ler tudo de uma vez.
 
+- [project-overview.md](project-overview.md) — o que é o projeto, stack, módulos e decisões arquiteturais em resumo (ponto de entrada)
 - [architecture-overview.md](architecture-overview.md) — mapa de componentes, portas, bancos de dados e fluxo de uma compra ponta a ponta
 - [saga-choreography.md](saga-choreography.md) — mecânica da coreografia SAGA (filas, mensagem, compensação)
 - [dlq-and-reprocessing.md](dlq-and-reprocessing.md) — desenho da DLQ por fila e do reprocessador (o que cai lá, reprocessar só a falha)

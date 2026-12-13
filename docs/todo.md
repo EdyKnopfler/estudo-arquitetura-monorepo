@@ -1,3 +1,10 @@
+---
+tier: semantic
+type: Note
+generated:
+  by: process:ai-memory/3.7.5
+  at: 2026-12-13T18:10:55Z
+---
 # Pendências
 
 O que já está decidido e falta implementar. Decisões em aberto: [to-decide.md](to-decide.md). O [README.md](../README.md) só resume em que pé está cada módulo.

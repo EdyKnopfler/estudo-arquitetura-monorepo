@@ -1,3 +1,10 @@
+---
+tier: semantic
+type: Note
+generated:
+  by: process:ai-memory/3.7.5
+  at: 2026-12-13T18:10:55Z
+---
 # Estratégia de testes
 
 Três tipos de teste, cada um com o modo que ele exige — nenhum teste roda em dois modos.

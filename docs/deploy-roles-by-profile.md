@@ -1,3 +1,10 @@
+---
+tier: semantic
+type: Note
+generated:
+  by: process:ai-memory/3.7.5
+  at: 2026-12-13T18:10:55Z
+---
 # Como escolher o papel (web vs. sagas) por profile
 
 Cada domínio (`reservas-interno`, `pagamento-interno`, `sessaocompra`) é um artefato único com controller REST e listener de fila no mesmo processo; qual entrypoint fica ativo em cada instância é decidido em runtime por profile Spring.

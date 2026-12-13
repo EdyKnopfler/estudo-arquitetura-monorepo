@@ -1,6 +1,9 @@
 # Estudo Arquitetura — Agência de Viagens (Monorepo)
 
-Monorepo de estudo simulando uma agência de viagens com transação distribuída entre passagens aéreas, hotel e pagamentos. O foco é praticar arquitetura (SAGA por coreografia, multi-módulo Maven, unidades de deploy separadas) — a regra de negócio real de cada domínio ainda está, em boa parte, por implementar. Documentação detalhada em [docs/](docs/README.md), indexada por tópico — carregue sob demanda.
+Visão geral do projeto (o que é, stack, módulos, decisões arquiteturais):
+@docs/project-overview.md
+
+Documentação detalhada em [docs/](docs/README.md), indexada por tópico — carregue sob demanda. Opcionalmente gerida pelo ai-memory: com ele no ar, a fonte viva é a wiki dele e `docs/` é a cópia versionada (fluxo em Escrita).
 
 ## Foco (prioridade sobre o resto deste arquivo)
 
@@ -29,24 +32,6 @@ Não despeje análise: eu penso um item por vez e dirijo o assunto.
 - Impedimento: sinalize; repriorizar é decisão minha.
 - Fim de cada mensagem: até 2 linhas com os itens restantes.
 
-## Stack
-
-Java 25 (virtual threads), Spring Boot, Maven multi-módulo (8 módulos + parent POM), Postgres (1 database por bounded context) + Flyway, RabbitMQ (cliente Java cru), Docker Compose. Rodar local: `docker-compose up` (usa `.env` na raiz).
-
-## Módulos
-
-`clientes` · `sessaocompra` (roda por papel via profile `web`/`sagas`/`timeout`) · `reservas-{interno,externo}` (cada um roda 2x via profile `hotel`/`voo`; `reservas-interno` roda ainda 2x por papel via profile `web`/`sagas`) · `pagamento-{interno,externo}` (`pagamento-interno` roda 3x por papel via profile `web`/`sagas`/`pendencias`, sem eixo de domínio) · `web-base` e `sagas-common` (bibliotecas transversais). Mapa completo, portas e diagrama de fluxo: [docs/architecture-overview.md](docs/architecture-overview.md).
-
-## Decisões arquiteturais
-
-- **`reservas-interno`, `pagamento-interno` e `sessaocompra` são cada um um artefato único**, com controller REST e listener de fila no mesmo processo — o papel ativo em cada instância é escolhido por profile Spring em runtime (`@Profile("web")`/`@Profile("sagas")`/`@Profile("timeout")`). Isso dá escala independente entre entrypoint REST e entrypoint de fila (N instâncias web, M instâncias fila) sem o custo de coordenar módulos Maven separados por domínio. `sessaocompra` tem ainda o papel `timeout` (job `@Scheduled`). Mecanismo em [docs/deploy-roles-by-profile.md](docs/deploy-roles-by-profile.md), organização interna da regra de negócio em [docs/module-boundaries.md](docs/module-boundaries.md).
-- **SAGA por coreografia, não orquestração central.** Cada serviço só conhece a fila anterior/próxima; erro no handler dispara republish automático de compensação (`tipo=DESFACA`) retroativo na cadeia — mecânica em `sagas-common`. Cadeia `pagamento → hotel → voo-ida → voo-volta`, com `sessaocompra` nas duas pontas (confirma a viagem no fim do sucesso, reverte a sessão no fim da compensação) — desenho em [docs/purchase-flow-design.md](docs/purchase-flow-design.md). Detalhe: [docs/saga-choreography.md](docs/saga-choreography.md).
-- **Database por bounded context**, compartilhado pelas instâncias `web` e `sagas` do mesmo domínio (são a mesma unidade lógica de negócio, só split por entrypoint/escala).
-- **Duas identidades de autenticação**: JWT para cliente final, client-id/secret por par de serviços internos. Detalhe e limitações conhecidas: [docs/security-and-auth.md](docs/security-and-auth.md).
-- **Reconciliação a favor da venda.** O estado interno é presumido; a fonte da verdade são os `-externo`. Conflito de status se resolve consultando lá, e se lá o negócio fechou, seguimos daí em vez de cancelar. Simuladores ficam simples; resiliência é do nosso lado. Critério e exemplos: [docs/reconciliation.md](docs/reconciliation.md).
-- **Endpoints orientados a estado.** Quem chama manda a intenção ("avançar", "voltar ao pedido"), quem recebe decide a ação pelo estado atual dos dois lados e responde a etapa. Implementa o caminho feliz; caso não tratado falha alto e entra depois, um por vez. Diretriz: [docs/state-driven-endpoints.md](docs/state-driven-endpoints.md).
-- **Chaos engineering nos simuladores `-externo`**: falha e latência aleatórias propositais (`CHANCE_FALHA`), para exercitar os caminhos de compensação da SAGA.
-
 ## Escrita (código e docs)
 
 Princípio: cada fato tem um dono, onde mora o detalhe; quem é dono depende do tipo de fato. Fora do dono, no máximo um resumo bem curto, sempre com link pro dono (como citação) — cópia de detalhe desatualiza.
@@ -69,6 +54,12 @@ Princípio: cada fato tem um dono, onde mora o detalhe; quem é dono depende do 
 - `todo.md` e `to-decide.md` são índices: itens curtos que linkam pra doc do tópico quando ela existe — lá mora o detalhe, decidido ou em aberto.
 - Só vira decisão o que eu confirmei; o resto tem que constar no `to-decide.md`.
 
+Dois modos de gerir a doc:
+- Sem ai-memory: o agente gere `docs/` pelo procedimento abaixo.
+- Com ai-memory no ar: ele gere a wiki sozinho a partir da conversa — ninguém edita à mão; pedido explícito de doc vai pelas ferramentas dele. No fim da sessão: compilação da sessão pelo agente, via ai-memory (opcional), e [`.claude/scripts/puxar-wiki.sh`](.claude/scripts/puxar-wiki.sh), que traz pra `docs/` só as páginas (o interno dele — índice, `_meta`, logs, sessões — fica fora).
+
+A doc é autocontida, não depende do ai-memory. O específico do projeto mora só aqui (o ai-memory lê da doc); o que vale entre projetos (ex.: regras de comunicação) também vai pro `profile` dele — repetir lá não conta como duplicação.
+
 Atualizar docs (fim de tarefa com código, ou decisão tomada em conversa) — aqui ler `todo.md`/`to-decide.md` está autorizado:
 1. Ache tudo que o assunto toca: `docs/`, `README.md`, `CLAUDE.md`, comentários que citam docs.
 2. Proponha o plano por arquivo (muda/sai/entra), separando decidido × em aberto; espere meu sinal.
@@ -80,7 +71,3 @@ Forma: frases curtas e bullets aninhados em vez de parágrafo denso.
 ## Testes
 
 Estratégia e regras obrigatórias em [docs/testing-strategy.md](docs/testing-strategy.md): teste de microsserviço usa sempre Testcontainers (`./mvnw test`); teste integrado entre serviços é `@Tag("integrado")` (`./mvnw package -DskipTests && ./mvnw test -Pintegrado`); teste de sistema (cadeia inteira da SAGA, minutos) é `@Tag("sistema")` (`-Psistema`), fora da suíte padrão. Nenhum teste depende do compose de dev — precisa do Docker no ar e do `.env` carregado. Rodar módulo a módulo (`-pl`): máquina de 8 GB — suíte inteira: `./run-all-tests.sh`.
-
-## Pendências
-
-A mecânica de infraestrutura (filas, auth, config) está mais madura que a regra de negócio que deveria carregar. Em que pé está cada módulo: [README.md](README.md). Lista detalhada (só abra sob pedido): [docs/todo.md](docs/todo.md) (a implementar) e [docs/to-decide.md](docs/to-decide.md) (a decidir).

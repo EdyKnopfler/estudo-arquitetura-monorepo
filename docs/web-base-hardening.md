@@ -1,3 +1,10 @@
+---
+tier: semantic
+type: Note
+generated:
+  by: process:ai-memory/3.7.5
+  at: 2026-12-13T18:10:55Z
+---
 # `web-base`: decisões de segurança
 
 `web-base` centraliza toda a mecânica de segurança dos serviços web (HTTP) — autenticação (JWT ou client-secret), montagem da `SecurityFilterChain` e tratamento de erro. Entra por autoconfiguração, descoberta pelo classpath, não por `@ComponentScan` manual ([por quê](#wiring-da-securityfilterchain)).

@@ -1,3 +1,10 @@
+---
+tier: semantic
+type: Note
+generated:
+  by: process:ai-memory/3.7.5
+  at: 2026-12-13T18:10:55Z
+---
 # Organização interna da regra de negócio
 
 Até um refactor anterior, a regra de negócio de cada domínio vivia num módulo `-common` separado (biblioteca Maven, não deployável), consumido por dois artefatos deployáveis distintos (`-web` e `-sagas`) — o que acoplava build/deploy dos dois: qualquer mudança de schema ou assinatura no `-common` forçava recompilar e redeployar ambos juntos. Análise completa da época no histórico do git.
