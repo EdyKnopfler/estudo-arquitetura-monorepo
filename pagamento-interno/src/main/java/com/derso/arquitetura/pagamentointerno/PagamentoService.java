@@ -92,8 +92,8 @@ public class PagamentoService {
             case CRIANDO -> tentativaEm != null && !tentativaEm.isBefore(agora.minus(JANELA_TENTATIVA))
                 ? Passo.AGUARDAR
                 : Passo.CRIAR_NO_GATEWAY;
-            // Gravado pelo webhook: a sessão fecha por ele
-            case PAGO -> Passo.AGUARDAR;
+            // Gravado pelo webhook: responde pago; a sessão fecha pela intenção que ele gravou
+            case PAGO -> Passo.ENTREGAR;
         };
     }
 

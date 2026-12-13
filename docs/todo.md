@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T21:36:29Z
+  at: 2026-12-13T21:46:16Z
 ---
 # Pendências
 
@@ -46,6 +46,7 @@ Como `sessaocompra` se conecta com os módulos abaixo (pré-reserva, pagamento, 
         * link com folga é entregue sem consultar (ex.: faltando mais de 2–3 min pro vencimento devolvido pelo externo)
         * outra aba com o link antigo aberto: renovado, o antigo é rejeitado no gateway — vale o link vigente
       * [X] (interno) ao renovar, o cancelamento descobre que já está pago → responde "já pago", sem disparar a SAGA (fecha pelo webhook) ([reconciliação](reconciliation.md))
+      * [X] (interno) já pago (webhook gravou, a sessão ainda não sabe) → responde "já pago", sem chamar o gateway; a sessão fecha pela intenção do webhook
       * [X] (sessaocompra) faltam pré-reservas → complete o pedido antes de continuar
       * [X] (sessaocompra) sessão já cancelada pelo timeout → falha, inicie outra sessão
       * [X] (sessaocompra) sessão em `PAGAMENTO_RECUSADO` → repete o `PUT` e volta pra `EFETUANDO_PAGAMENTO`

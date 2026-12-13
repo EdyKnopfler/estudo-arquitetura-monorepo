@@ -236,6 +236,23 @@ class PagamentoCriacaoTest {
         assertEquals(antiga.idTransacao(), linha.get("id_externo"));
     }
 
+    // Webhook já gravou o pago, a sessão ainda não sabe (intenção pendente) e o front avança de novo
+    @Test
+    void linhaJaPagaRespondePagoSemChamarOGateway() throws Exception {
+        UUID idSessao = novaSessao();
+        when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class))).thenReturn(respostaDoGateway());
+        criar(idSessao, novoPedido()).andExpect(status().isOk());
+        jdbc.update("update pagamentos set status = 'PAGO' where id_sessao_compra = ?", idSessao);
+
+        PagamentoDTO dto = criar(idSessao, novoPedido())
+            .andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString().transform(this::lerDTO);
+
+        assertEquals(StatusPagamento.PAGO, dto.status());
+        verify(externo, times(1)).criar(anyString(), any(BigDecimal.class), any(UUID.class));
+        verify(externo, never()).cancelar(any());
+    }
+
     @Test
     void falhaAmbiguaNoCancelamentoMantemOLinkEARetentativaCancelaDeNovo() throws Exception {
         UUID idSessao = novaSessao();

@@ -41,8 +41,8 @@ class PagamentoServiceDecisaoTest {
     }
 
     @Test
-    void pagoAguardaOWebhookFecharASessao() {
-        assertEquals(Passo.AGUARDAR, decidir(StatusPagamento.PAGO, null, null));
+    void pagoRespondePago() {
+        assertEquals(Passo.ENTREGAR, decidir(StatusPagamento.PAGO, null, null));
     }
 
     private static Passo decidir(StatusPagamento status, Instant vencimento, Instant tentativaEm) {
