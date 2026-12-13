@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T22:33:31Z
+  at: 2026-12-13T23:05:58Z
 ---
 # Pendências
 
@@ -204,5 +204,5 @@ Desenho em [state-handling.md](state-handling.md) e [saga-choreography.md](saga-
 - [ ] testes
   - [X] mocks dos clientes devolvem o tipo fechado; testes de integração dos clientes conferem o tipo fechado; tradução testada sem HTTP
   - [X] testes da função de decisão
-  - [ ] testes das transições do enum — só a da sessão existe; faltam pagamento e reserva
+  - [X] testes das transições do enum: as regras da tabela, não a tabela
   - [ ] testes dos handlers reescritos sobre `executar`/`desfazer`
