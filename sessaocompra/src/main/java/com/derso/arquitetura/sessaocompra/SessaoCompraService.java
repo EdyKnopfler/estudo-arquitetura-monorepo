@@ -16,6 +16,7 @@ import com.derso.arquitetura.sessaocompra.app.dto.EtapaCompra;
 import com.derso.arquitetura.sessaocompra.app.dto.IniciarPagamentoResponse;
 import com.derso.arquitetura.sessaocompra.dto.CancelamentoDTO;
 import com.derso.arquitetura.sessaocompra.entity.SessaoCompra;
+import com.derso.arquitetura.sessaocompra.entity.SessaoCompraStatus;
 import com.derso.arquitetura.sessaocompra.pagamentointerno.PagamentoInternoClient;
 import com.derso.arquitetura.sessaocompra.pagamentointerno.dto.PagamentoInternoResponse;
 import com.derso.arquitetura.sessaocompra.reservasinterno.ReservasInternoHotelClient;
@@ -120,22 +121,45 @@ public class SessaoCompraService {
         }
     }
 
+    // Mesmo formato do laço de PagamentoService — docs/state-handling.md#laço-de-decisão
+    enum PassoPagamento { INICIAR, PEDIR_PAGAMENTO, INCOMPLETA, ENCERRADA }
+
+    // Só INICIAR muda o estado e volta pro laço; o resto encerra a chamada
+    private static final int MAX_PASSOS_PAGAMENTO = 3;
+
     // Nunca chamar pagamento-interno dentro de transação (mesma convenção de reservas-interno acima).
     // Falha não reverte a sessão, e já iniciado repete o PUT (pagamento-interno guarda a URL) —
     // ver docs/purchase-flow-design.md#cadeia-idempotente.
     public IniciarPagamentoResponse iniciarPagamento(UUID id) {
-        int linhas = transactionTemplate.execute(status -> repositorio.iniciarPagamento(id));
-        SessaoCompra sessao = repositorio.findById(id)
-            .orElseThrow(() -> new EntityNotFoundException("Sessão de compra não encontrada: " + id));
+        for (int i = 0; i < MAX_PASSOS_PAGAMENTO; i++) {
+            SessaoCompra sessao = repositorio.findById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Sessão de compra não encontrada: " + id));
 
-        if (linhas == 0) {
-            switch (sessao.getStatus()) {
-                case CRIANDO_PAGAMENTO, EFETUANDO_PAGAMENTO, PAGAMENTO_RECUSADO -> { }
-                case INICIADA -> throw new BusinessException("Sessão de compra incompleta: faltam reservas de hotel e/ou voo");
-                default -> throw new BusinessException("Sessão de compra não está mais aceitando alterações: " + sessao.getStatus());
+            switch (decidirPagamento(sessao.getStatus(), sessao.temTodasAsReservas())) {
+                // Sem linha afetada, outra chamada mudou a sessão antes: a próxima volta decide
+                case INICIAR -> transactionTemplate.execute(status -> repositorio.iniciarPagamento(id));
+                case PEDIR_PAGAMENTO -> {
+                    return pedirPagamento(sessao);
+                }
+                case INCOMPLETA -> throw new BusinessException("Sessão de compra incompleta: faltam reservas de hotel e/ou voo");
+                case ENCERRADA -> throw new BusinessException("Sessão de compra não está mais aceitando alterações: " + sessao.getStatus());
             }
         }
 
+        throw new IllegalStateException("Início do pagamento da sessão " + id + " não convergiu em " + MAX_PASSOS_PAGAMENTO + " passos");
+    }
+
+    static PassoPagamento decidirPagamento(SessaoCompraStatus status, boolean temTodasAsReservas) {
+        return switch (status) {
+            case INICIADA -> temTodasAsReservas ? PassoPagamento.INICIAR : PassoPagamento.INCOMPLETA;
+            // Já iniciado: repete o PUT
+            case CRIANDO_PAGAMENTO, EFETUANDO_PAGAMENTO, PAGAMENTO_RECUSADO -> PassoPagamento.PEDIR_PAGAMENTO;
+            case PAGAMENTO_EFETUADO, VIAGEM_RESERVADA, ERRO, CANCELANDO, CANCELADA, FALHA_CANCELAMENTO -> PassoPagamento.ENCERRADA;
+        };
+    }
+
+    private IniciarPagamentoResponse pedirPagamento(SessaoCompra sessao) {
+        UUID id = sessao.getId();
         PagamentoInternoResponse pagamento;
         try {
             pagamento = pagamentoInternoClient.criar(

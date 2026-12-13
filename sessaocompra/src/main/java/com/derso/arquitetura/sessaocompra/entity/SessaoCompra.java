@@ -58,6 +58,10 @@ public class SessaoCompra {
         this.prazoIniciada = inicio.plus(PRAZO_INICIADA);
     }
 
+    public boolean temTodasAsReservas() {
+        return idReservaHotel != null && idReservaVooIda != null && idReservaVooVolta != null;
+    }
+
     // Voltar pra INICIADA reinicia o prazo, limitado ao teto
     public Instant prazoAoVoltarPraIniciada(Instant agora) {
         Instant reiniciado = agora.plus(PRAZO_INICIADA);
