@@ -112,7 +112,8 @@ public class WebhookService {
                 try {
                     avisarSessao(pagamento);
                 } catch (RuntimeException e) {
-                    log.warn("Falha ao avisar sessaocompra do pagamento {}, fica pendente", id, e);
+                    // A falha ambígua é tratada em avisarSessao: o que chega aqui é imprevisto
+                    log.error("Erro imprevisto ao avisar sessaocompra do pagamento {}, fica pendente", id, e);
                 }
             }
             if (pagamento.isFilaPendente()) {
