@@ -35,7 +35,8 @@ public class PagamentoService {
     // depois disso, a chamada em voo é dada como morta (ex.: processo caiu)
     private static final Duration JANELA_TENTATIVA = TimeoutHttp.CONEXAO.plus(TimeoutHttp.LEITURA);
 
-    // Caminho mais longo sem concorrência: renovar, criar (expirada no gateway), criar de novo
+    // Caminho mais longo sem concorrência: 2 passos (renovar, ou criar com a chave antiga expirada; depois criar).
+    // A folga cobre voltas causadas por chamada concorrente
     private static final int MAX_PASSOS = 5;
 
     enum Passo { ENTREGAR, AGUARDAR, RENOVAR, CRIAR_NO_GATEWAY }
@@ -62,6 +63,9 @@ public class PagamentoService {
             return repositorio.findByIdSessaoCompra(idSessaoCompra).orElseThrow();
         });
 
+        // Expirada no gateway só é legítima pra chave que já existia antes desta chamada
+        UUID chaveInicial = pagamento.getChaveIdempotencia();
+
         // Cada passo muda a linha (ou não, se outra chamada mudou antes); a volta seguinte relê e decide de novo
         for (int i = 0; i < MAX_PASSOS; i++) {
             Passo passo = decidir(pagamento.getStatus(), pagamento.getVencimento(), pagamento.getTentativaEm(), Instant.now());
@@ -69,7 +73,7 @@ public class PagamentoService {
                 case ENTREGAR -> Optional.of(PagamentoDTO.de(pagamento));
                 case AGUARDAR -> Optional.of(new PagamentoDTO(pagamento.getId(), StatusPagamento.CRIANDO, null, null));
                 case RENOVAR -> renovar(pagamento);
-                case CRIAR_NO_GATEWAY -> criarNoGateway(pagamento);
+                case CRIAR_NO_GATEWAY -> criarNoGateway(pagamento, chaveInicial);
             };
             if (resposta.isPresent()) {
                 return resposta.get();
@@ -122,7 +126,7 @@ public class PagamentoService {
         };
     }
 
-    private Optional<PagamentoDTO> criarNoGateway(Pagamento pagamento) {
+    private Optional<PagamentoDTO> criarNoGateway(Pagamento pagamento, UUID chaveInicial) {
         Instant agora = Instant.now();
         int ocupada = transactionTemplate.execute(status -> repositorio.ocuparTentativa(
             pagamento.getId(), pagamento.getChaveIdempotencia(), agora, agora.minus(JANELA_TENTATIVA)
@@ -147,6 +151,11 @@ public class PagamentoService {
             // Venceu lá antes da URL chegar aqui (ex.: falha ambígua retentada tarde) — expirada no
             // gateway não encerra o pagamento da sessão: a próxima volta abre tentativa nova.
             case Criacao.Expirada e -> {
+                if (!pagamento.getChaveIdempotencia().equals(chaveInicial)) {
+                    // Chave criada nesta chamada (troca ou renovação) não tem como já ter vencido lá
+                    liberarTentativa(pagamento);
+                    throw new IllegalStateException("Gateway devolveu transação expirada para chave nova: " + pagamento.getId());
+                }
                 trocarChave(pagamento);
                 yield Optional.empty();
             }

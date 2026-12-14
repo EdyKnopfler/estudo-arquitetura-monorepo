@@ -155,6 +155,40 @@ class PagamentoCriacaoTest {
         assertEquals(nova.idTransacao(), linha.get("id_externo"));
     }
 
+    // Chave trocada nesta chamada não tem como já ter vencido lá: imprevisto, falha alto sem nova tentativa
+    @Test
+    void segundaExpiradaNaMesmaChamadaFalhaAltoELiberaAJanela() throws Exception {
+        UUID idSessao = novaSessao();
+        when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class)))
+            .thenReturn(new Criacao.Expirada())
+            .thenReturn(new Criacao.Expirada())
+            .thenReturn(respostaDoGateway());
+
+        criar(idSessao, novoPedido()).andExpect(status().is5xxServerError());
+
+        verify(externo, times(2)).criar(anyString(), any(BigDecimal.class), any(UUID.class));
+        Map<String, Object> linha = linhaDaSessao(idSessao);
+        assertEquals("CRIANDO", linha.get("status"));
+        assertNull(linha.get("tentativa_em"));
+
+        criar(idSessao, novoPedido()).andExpect(status().isOk());
+    }
+
+    @Test
+    void expiradaDepoisDeRenovarFalhaAlto() throws Exception {
+        UUID idSessao = novaSessao();
+        Criacao.Criada antiga = respostaDoGateway(Duration.ofMinutes(1));
+        when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class)))
+            .thenReturn(antiga)
+            .thenReturn(new Criacao.Expirada());
+        when(externo.cancelar(antiga.idTransacao())).thenReturn(new Cancelamento.Encerrada());
+        criar(idSessao, novoPedido()).andExpect(status().isOk());
+
+        criar(idSessao, novoPedido()).andExpect(status().is5xxServerError());
+
+        verify(externo, times(2)).criar(anyString(), any(BigDecimal.class), any(UUID.class));
+    }
+
     // Reversão da SAGA: sessão volta pro pedido e o avanço seguinte abre tentativa nova no gateway
     @Test
     void depoisDoEstornoAvancarDeNovoAbreTentativaNova() throws Exception {
