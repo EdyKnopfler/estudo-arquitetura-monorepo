@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T23:57:49Z
+  at: 2026-12-14T00:10:52Z
 ---
 # Pendências
 
@@ -201,7 +201,7 @@ Desenho em [state-handling.md](state-handling.md) e [saga-choreography.md](saga-
 - [X] "0 linhas" em `pagamentoEfetuado`/`pagamentoRecusado`/`marcarStatusCancelamento`: relê e decide; endpoints de serviço respondem o desfecho, `SessaoCompraClient` decide por ele
 - [X] handlers da SAGA: interface `executar`/`desfazer`, `MensagemSaga`, registrador genérico, SLF4J com rastreio no MDC
 - [X] `definirHotel`/`VooIda`/`VooVolta` → método único por `ItemViagem`, mesma API; as 3 queries ficam (JPQL não parametriza coluna)
-- [ ] transações, neste refactor: `@Transactional` no service; método que chama a rede usa `TransactionTemplate` só nos trechos de banco; ponto de entrada que chama o repositório direto (ex.: `TimeoutTask`, handlers da SAGA) leva `@Transactional` na query
+- [X] transações, neste refactor: `@Transactional` no service; método que chama a rede usa `TransactionTemplate` só nos trechos de banco; ponto de entrada que chama o repositório direto (ex.: `TimeoutTask`, handlers da SAGA) leva `@Transactional` na query
 - [X] testes
   - [X] mocks dos clientes devolvem o tipo fechado; testes de integração dos clientes conferem o tipo fechado; tradução testada sem HTTP
   - [X] testes da função de decisão

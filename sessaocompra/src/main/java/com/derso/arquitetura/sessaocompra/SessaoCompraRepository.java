@@ -25,7 +25,6 @@ public interface SessaoCompraRepository extends JpaRepository<SessaoCompra, UUID
     // Transição só de status. As que mexem em outros campos têm query própria, com as origens da
     // mesma tabela — docs/state-handling.md
     @Modifying
-    @Transactional
     @Query("""
         UPDATE SessaoCompra s
         SET s.status = :destino
@@ -117,7 +116,6 @@ public interface SessaoCompraRepository extends JpaRepository<SessaoCompra, UUID
 
     // Fim da compensação da SAGA: estornado, a sessão volta pro pedido com as pré-reservas
     @Modifying
-    @Transactional
     @Query("""
         UPDATE SessaoCompra s
         SET

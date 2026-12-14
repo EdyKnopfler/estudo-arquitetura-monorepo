@@ -211,7 +211,7 @@ public class SessaoCompraService {
 
     // Só o job mexe em CANCELANDO: 0 linhas é sempre imprevisto — docs/state-handling.md#transição-que-não-pega
     private void concluirCancelamento(UUID id, TransicaoSessaoCompra transicao) {
-        if (repositorio.transicionar(id, transicao) == 0) {
+        if (transactionTemplate.execute(status -> repositorio.transicionar(id, transicao)) == 0) {
             log.error("{} na sessão {} não pegou: sessão fora de CANCELANDO", transicao, id);
         }
     }
@@ -276,10 +276,12 @@ public class SessaoCompraService {
     }
 
     // Pontas da SAGA (papel sagas). false = sessão fora do estado esperado, caso ainda não tratado
+    @Transactional
     public boolean viagemReservada(UUID id) {
         return repositorio.transicionar(id, RESERVAR_VIAGEM) == 1;
     }
 
+    @Transactional
     public boolean voltarAoPedido(UUID id) {
         SessaoCompra sessao = repositorio.findById(id)
             .orElseThrow(() -> new EntityNotFoundException("Sessão de compra não encontrada: " + id));
