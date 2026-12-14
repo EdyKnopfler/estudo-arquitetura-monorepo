@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-14T00:10:52Z
+  at: 2026-12-14T02:07:55Z
 ---
 # Pendências
 
@@ -207,3 +207,7 @@ Desenho em [state-handling.md](state-handling.md) e [saga-choreography.md](saga-
   - [X] testes da função de decisão
   - [X] testes das transições do enum: as regras da tabela, não a tabela
   - [X] testes dos handlers reescritos sobre `executar`/`desfazer`
+
+## Prioridade agora
+
+- [ ] front-end, ainda que simples, pra exercitar os caminhos do usuário (ex.: F5, aba duplicada, voltar, pagar tarde) — é onde aparecem as falhas de desenho de verdade, em vez de especular sobre elas

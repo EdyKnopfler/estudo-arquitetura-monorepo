@@ -3,7 +3,7 @@ tier: semantic
 type: Note
 generated:
   by: process:ai-memory/3.7.5
-  at: 2026-12-13T23:52:05Z
+  at: 2026-12-14T02:06:07Z
 ---
 # A decidir
 
@@ -65,7 +65,7 @@ Desenho decidido em [dlq-and-reprocessing.md](dlq-and-reprocessing.md).
 - [ ] estado intermediário que guarda chamada externa (ex.: status de intenção em `Reserva`): como não deixá-lo preso
   - timeout próprio pra cada um, ou limpar a partir do timeout da sessão
 - [ ] recurso preso por falha na reversão (reserva confirmada sem TTL) quando o usuário desiste em vez de tentar de novo
-
+- [ ] falha local depois de confirmar no externo (ex.: banco cai no UPDATE): a exceção dispara a compensação pra trás, e a task de retentativa, achando a reserva em intenção, publicaria pra frente — direções opostas na mesma SAGA; o desenho só prevê "ack e a task resolve" pra falha em *obter resposta* do externo ([desenho](purchase-flow-design.md#arquitetura-caminho-feliz-síncrono-caminho-lento-em-background)) — definir ao implementar o fluxo de intenção
 ### Testes
 
 - [ ] RabbitMQ de teste é um container só (reuse) pra `reservas-interno` e `pagamento-interno` — com consumidor real, filas de contextos diferentes podem se misturar; avaliar isolar (vhost por módulo)
