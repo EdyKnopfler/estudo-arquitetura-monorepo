@@ -133,7 +133,16 @@ public class PagamentoService {
         }
 
         // NUNCA chamamos o serviço externo dentro de uma transação — convenção de ReservasService.
-        return switch (servicoExterno.criar(METODO_PLACEHOLDER, VALOR_PLACEHOLDER, pagamento.getChaveIdempotencia())) {
+        Criacao criacao;
+        try {
+            criacao = servicoExterno.criar(METODO_PLACEHOLDER, VALOR_PLACEHOLDER, pagamento.getChaveIdempotencia());
+        } catch (RuntimeException e) {
+            // Imprevisto falha alto sem prender a janela: a próxima chamada repete a mesma chave
+            liberarTentativa(pagamento);
+            throw e;
+        }
+
+        return switch (criacao) {
             case Criacao.Criada criada -> Optional.of(registrarUrl(pagamento, criada));
             // Venceu lá antes da URL chegar aqui (ex.: falha ambígua retentada tarde) — expirada no
             // gateway não encerra o pagamento da sessão: a próxima volta abre tentativa nova.

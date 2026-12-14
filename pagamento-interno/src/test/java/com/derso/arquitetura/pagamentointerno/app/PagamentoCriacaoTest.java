@@ -353,6 +353,26 @@ class PagamentoCriacaoTest {
         assertEquals(chaves.get(0), chaves.get(1));
     }
 
+    // Ex.: status que a tradução não conhece — falha alto, mas libera a janela pra retentativa não esperar
+    @Test
+    void imprevistoNoGatewayLiberaAJanelaEARetentativaRepeteAMesmaChave() throws Exception {
+        UUID idSessao = novaSessao();
+        when(externo.criar(anyString(), any(BigDecimal.class), any(UUID.class)))
+            .thenThrow(new IllegalStateException("Status não tratado na criação da transação"))
+            .thenReturn(respostaDoGateway());
+
+        criar(idSessao, novoPedido()).andExpect(status().is5xxServerError());
+        assertNull(linhaDaSessao(idSessao).get("tentativa_em"));
+
+        PagamentoDTO dto = criar(idSessao, novoPedido())
+            .andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString().transform(this::lerDTO);
+
+        assertEquals(StatusPagamento.AGUARDANDO_PAGAMENTO, dto.status());
+        List<UUID> chaves = chavesEnviadas(2);
+        assertEquals(chaves.get(0), chaves.get(1));
+    }
+
     @Test
     void chamadaDentroDaJanelaDeOutraEmVooRespondeCriandoSemChamarOGateway() throws Exception {
         UUID idSessao = novaSessao();
