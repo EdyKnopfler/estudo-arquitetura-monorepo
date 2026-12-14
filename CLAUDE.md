@@ -68,6 +68,13 @@ Atualizar docs (fim de tarefa com código, ou decisão tomada em conversa) — a
 
 Forma: frases curtas e bullets aninhados em vez de parágrafo denso.
 
+## Refactor
+
+- refactor é refactor; mudança de comportamento vai à parte, em commit próprio
+- testes integrados e de sistema continuam passando sem alteração
+- testes unitários ou de partes menores podem ser adaptados à forma nova, sem mudar o que conferem
+- teste que mudaria de significado: pare e sinalize em uma linha ("muda o comportamento X: antes…, agora…")
+
 ## Testes
 
 Estratégia e regras obrigatórias em [docs/testing-strategy.md](docs/testing-strategy.md): teste de microsserviço usa sempre Testcontainers (`./mvnw test`); teste integrado entre serviços é `@Tag("integrado")` (`./mvnw package -DskipTests && ./mvnw test -Pintegrado`); teste de sistema (cadeia inteira da SAGA, minutos) é `@Tag("sistema")` (`-Psistema`), fora da suíte padrão. Nenhum teste depende do compose de dev — precisa do Docker no ar e do `.env` carregado. Rodar módulo a módulo (`-pl`): máquina de 8 GB — suíte inteira: `./run-all-tests.sh`.
