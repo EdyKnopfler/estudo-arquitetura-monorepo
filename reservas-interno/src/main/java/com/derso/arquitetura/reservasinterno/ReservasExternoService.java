@@ -69,29 +69,15 @@ public class ReservasExternoService {
         .retrieve()
         .body(ReservaExternoResponse.class));
 
-    return switch (chamada) {
-      case ChamadaHttp.Resposta<ReservaExternoResponse> r -> new Criacao.Criada(r.corpo().idReserva());
-      case ChamadaHttp.Recusa<ReservaExternoResponse> r -> throw ChamadaHttp.recusaNaoTratada("criar reserva", r);
-      case ChamadaHttp.Ambigua<ReservaExternoResponse> a -> new Criacao.Ambigua(a.causa());
-    };
+    return traduzirCriacao(chamada);
   }
 
   public Confirmacao confirmar(UUID idExterno) {
-    return switch (put("/reservas/confirmar/{id}", idExterno)) {
-      case ChamadaHttp.Resposta<?> r -> new Confirmacao.Confirmada();
-      case ChamadaHttp.Recusa<?> r when r.status().isSameCodeAs(HttpStatus.NOT_FOUND) -> new Confirmacao.NaoConfirmavel();
-      case ChamadaHttp.Recusa<?> r -> throw ChamadaHttp.recusaNaoTratada("confirmar reserva " + idExterno, r);
-      case ChamadaHttp.Ambigua<?> a -> new Confirmacao.Ambigua(a.causa());
-    };
+    return traduzirConfirmacao(idExterno, put("/reservas/confirmar/{id}", idExterno));
   }
 
   public Desconfirmacao desconfirmar(UUID idExterno) {
-    return switch (put("/reservas/desconfirmar/{id}", idExterno)) {
-      case ChamadaHttp.Resposta<?> r -> new Desconfirmacao.Desconfirmada();
-      case ChamadaHttp.Recusa<?> r when r.status().isSameCodeAs(HttpStatus.NOT_FOUND) -> new Desconfirmacao.JaNaoConfirmada();
-      case ChamadaHttp.Recusa<?> r -> throw ChamadaHttp.recusaNaoTratada("desconfirmar reserva " + idExterno, r);
-      case ChamadaHttp.Ambigua<?> a -> new Desconfirmacao.Ambigua(a.causa());
-    };
+    return traduzirDesconfirmacao(idExterno, put("/reservas/desconfirmar/{id}", idExterno));
   }
 
   public Cancelamento cancelar(UUID idExterno) {
@@ -100,12 +86,7 @@ public class ReservasExternoService {
         .retrieve()
         .toBodilessEntity());
 
-    return switch (chamada) {
-      case ChamadaHttp.Resposta<?> r -> new Cancelamento.Cancelada();
-      case ChamadaHttp.Recusa<?> r when r.status().isSameCodeAs(HttpStatus.NOT_FOUND) -> new Cancelamento.NaoCancelavel();
-      case ChamadaHttp.Recusa<?> r -> throw ChamadaHttp.recusaNaoTratada("cancelar reserva " + idExterno, r);
-      case ChamadaHttp.Ambigua<?> a -> new Cancelamento.Ambigua(a.causa());
-    };
+    return traduzirCancelamento(idExterno, chamada);
   }
 
   private ChamadaHttp<?> put(String uri, UUID idExterno) {
@@ -113,6 +94,43 @@ public class ReservasExternoService {
         .uri(uri, idExterno)
         .retrieve()
         .toBodilessEntity());
+  }
+
+  // Traduções package-private: testadas sem HTTP
+
+  static Criacao traduzirCriacao(ChamadaHttp<ReservaExternoResponse> chamada) {
+    return switch (chamada) {
+      case ChamadaHttp.Resposta<ReservaExternoResponse> r -> new Criacao.Criada(r.corpo().idReserva());
+      case ChamadaHttp.Recusa<ReservaExternoResponse> r -> throw ChamadaHttp.recusaNaoTratada("criar reserva", r);
+      case ChamadaHttp.Ambigua<ReservaExternoResponse> a -> new Criacao.Ambigua(a.causa());
+    };
+  }
+
+  static Confirmacao traduzirConfirmacao(UUID idExterno, ChamadaHttp<?> chamada) {
+    return switch (chamada) {
+      case ChamadaHttp.Resposta<?> r -> new Confirmacao.Confirmada();
+      case ChamadaHttp.Recusa<?> r when r.status().isSameCodeAs(HttpStatus.NOT_FOUND) -> new Confirmacao.NaoConfirmavel();
+      case ChamadaHttp.Recusa<?> r -> throw ChamadaHttp.recusaNaoTratada("confirmar reserva " + idExterno, r);
+      case ChamadaHttp.Ambigua<?> a -> new Confirmacao.Ambigua(a.causa());
+    };
+  }
+
+  static Desconfirmacao traduzirDesconfirmacao(UUID idExterno, ChamadaHttp<?> chamada) {
+    return switch (chamada) {
+      case ChamadaHttp.Resposta<?> r -> new Desconfirmacao.Desconfirmada();
+      case ChamadaHttp.Recusa<?> r when r.status().isSameCodeAs(HttpStatus.NOT_FOUND) -> new Desconfirmacao.JaNaoConfirmada();
+      case ChamadaHttp.Recusa<?> r -> throw ChamadaHttp.recusaNaoTratada("desconfirmar reserva " + idExterno, r);
+      case ChamadaHttp.Ambigua<?> a -> new Desconfirmacao.Ambigua(a.causa());
+    };
+  }
+
+  static Cancelamento traduzirCancelamento(UUID idExterno, ChamadaHttp<?> chamada) {
+    return switch (chamada) {
+      case ChamadaHttp.Resposta<?> r -> new Cancelamento.Cancelada();
+      case ChamadaHttp.Recusa<?> r when r.status().isSameCodeAs(HttpStatus.NOT_FOUND) -> new Cancelamento.NaoCancelavel();
+      case ChamadaHttp.Recusa<?> r -> throw ChamadaHttp.recusaNaoTratada("cancelar reserva " + idExterno, r);
+      case ChamadaHttp.Ambigua<?> a -> new Cancelamento.Ambigua(a.causa());
+    };
   }
 
 }

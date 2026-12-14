@@ -88,6 +88,8 @@ class PagamentoExternoServiceIntegrationTest {
 
             assertInstanceOf(Cancelamento.Encerrada.class, servico.cancelar(criada.idTransacao()));
             assertInstanceOf(Cancelamento.Encerrada.class, servico.cancelar(criada.idTransacao()));
+            // Encerrada cobre cancelada ou expirada: a consulta confirma que foi cancelada
+            assertEquals("CANCELADO", assertInstanceOf(Consulta.NaoPaga.class, servico.consultar(criada.idTransacao())).status());
         }
     }
 

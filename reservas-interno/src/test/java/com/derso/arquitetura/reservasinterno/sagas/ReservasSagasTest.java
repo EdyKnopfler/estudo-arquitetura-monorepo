@@ -180,4 +180,12 @@ class ReservasSagasTest {
             () -> reservasSagas.executar(new MensagemSaga("hotel", Map.of("tipo", Messaging.EXECUTE))));
     }
 
+    // Lança: o Messaging trata como erro não capturado (nack + DESFACA pra trás)
+    @Test
+    void mensagemSemOIdDaReservaDoNoLanca() {
+        Map<String, Object> soAVolta = Map.of("tipo", Messaging.EXECUTE, "idReservaVooVolta", UUID.randomUUID().toString());
+
+        assertThrows(IllegalArgumentException.class, () -> reservasSagas.executar(new MensagemSaga("voo-ida", soAVolta)));
+    }
+
 }
