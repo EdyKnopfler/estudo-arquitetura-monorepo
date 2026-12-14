@@ -98,6 +98,26 @@ class ReservasSagasTest {
         assertEquals(Encaminhamento.NENHUM, resultado.encaminhamento());
     }
 
+    // Imprevisto sai como exceção: o Messaging dá nack e dispara a compensação — docs/saga-choreography.md
+    @Test
+    void recusaNaoTratadaAoConfirmarLanca() {
+        UUID idExterno = UUID.randomUUID();
+        Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
+        when(servicoExterno.confirmar(idExterno)).thenThrow(new IllegalStateException("Recusa não tratada em confirmar reserva: 401"));
+
+        assertThrows(IllegalStateException.class, () -> reservasSagas.confirmar(reserva));
+    }
+
+    @Test
+    void falhaLocalDepoisDeConfirmarNoExternoLanca() {
+        UUID idExterno = UUID.randomUUID();
+        Reserva reserva = new Reserva(UUID.randomUUID(), idExterno);
+        when(servicoExterno.confirmar(idExterno)).thenReturn(new Confirmacao.Confirmada());
+        when(repositorio.transicionar(reserva.getId(), TransicaoReserva.CONFIRMAR)).thenThrow(new RuntimeException("banco fora"));
+
+        assertThrows(RuntimeException.class, () -> reservasSagas.confirmar(reserva));
+    }
+
     @Test
     void reverterComSucessoDesconfirmaVoltaPraPreReservaEDevolveAckParaTras() {
         UUID idExterno = UUID.randomUUID();
